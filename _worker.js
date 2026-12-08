@@ -568,19 +568,36 @@ __export(conjunctions_exports, {
   onRequestGet: () => onRequestGet5
 });
 async function onRequestGet5({ request, env }) {
-  const headers = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" };
+  // Signed-in users get the full list; everyone else gets only how many there are.
+  const headers = { "Content-Type": "application/json", "Cache-Control": "private, no-store" };
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) {
     return new Response(JSON.stringify({ error: "Supabase not configured", conjunctions: [] }), { status: 503, headers });
   }
+  const svc = { apikey: env.SUPABASE_SERVICE_KEY };
+  if (env.SUPABASE_SERVICE_KEY.startsWith("eyJ")) svc.Authorization = `Bearer ${env.SUPABASE_SERVICE_KEY}`;
   const url = new URL(request.url);
   const limit = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "300", 10) || 300, 1), 1e3);
   const maxKm = parseFloat(url.searchParams.get("max_km") || "5") || 5;
-  const q = `${env.SUPABASE_URL}/rest/v1/conjunctions?is_active=eq.true&distance_km=lte.${maxKm}&tca_estimate=gte.${encodeURIComponent(new Date(Date.now() - 15 * 6e4).toISOString())}&select=sat1_norad_id,sat1_name,sat2_norad_id,sat2_name,distance_km,severity,tca_estimate,detected_at&order=distance_km.asc&limit=${limit}`;
+  const filter = `is_active=eq.true&distance_km=lte.${maxKm}&tca_estimate=gte.${encodeURIComponent(new Date(Date.now() - 15 * 6e4).toISOString())}`;
   try {
-    const res = await fetch(q, { headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}` } });
+    // Is the caller signed in? Check their Supabase session token.
+    let signedIn = false;
+    const auth = request.headers.get("Authorization") || "";
+    if (auth.startsWith("Bearer ") && auth.length > 20) {
+      const who = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: auth } });
+      if (who.ok) signedIn = !!(await who.json())?.id;
+    }
+    if (!signedIn) {
+      const res = await fetch(`${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id&limit=1`, { headers: { ...svc, Prefer: "count=exact" } });
+      if (!res.ok) throw new Error(`Supabase ${res.status}`);
+      const count = parseInt((res.headers.get("Content-Range") || "").split("/")[1], 10) || 0;
+      return new Response(JSON.stringify({ signedIn: false, count, conjunctions: [] }), { headers });
+    }
+    const q = `${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id,sat1_name,sat2_norad_id,sat2_name,distance_km,severity,tca_estimate,detected_at&order=distance_km.asc&limit=${limit}`;
+    const res = await fetch(q, { headers: svc });
     if (!res.ok) throw new Error(`Supabase ${res.status}`);
     const rows = await res.text();
-    return new Response(`{"conjunctions":${rows}}`, { headers: { ...headers, "Cache-Control": "public, max-age=120" } });
+    return new Response(`{"signedIn":true,"conjunctions":${rows}}`, { headers });
   } catch (err) {
     return new Response(JSON.stringify({ error: err.message, conjunctions: [] }), { status: 500, headers });
   }
@@ -592,7 +609,7 @@ var ROUTES = {
   "/api/satellites": satellites_exports,
   "/api/ingest": ingest_exports,
   "/api/contact": contact_exports,
-  "/api/send-alert": send_alert_exports,
+  // "/api/send-alert" removed: it let anyone send email through your Resend account. Alerts now go out from screen.py.
   "/api/stripe-checkout": stripe_checkout_exports,
   "/api/stripe-webhook": stripe_webhook_exports,
   "/api/v1/satellites": satellites_exports2,

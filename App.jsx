@@ -7,6 +7,8 @@ import CookieBanner, { useCookieConsent } from './CookieBanner.jsx'
 import { StatusBarAd, LoadingSponsor } from './AdBanner.jsx'
 import { fetchAllTLEs } from './tleService.js'
 import { useAuth } from './useAuth.js'
+import { supabase } from './supabaseClient.js'
+import { loadWatchlist, watch, unwatch, setThreshold, WATCH_LIMIT, THRESHOLDS } from './watchlist.js'
 import { Logo } from './site.jsx'
 import { C, SANS, MONO, CAT, catOf } from './theme.js'
 
@@ -69,6 +71,7 @@ const CSS = `
 .oa-btn{height:32px;padding:0 14px;display:inline-flex;align-items:center;gap:8px;border:1px solid ${C.fg};background:transparent;color:${C.fg};cursor:pointer;font-family:${MONO};font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;transition:background .15s,color .15s,border-color .15s}
 .oa-btn.pri{background:${C.fg};color:${C.bg}}.oa-btn.pri:hover{background:transparent;color:${C.fg}}
 .oa-btn.sec{border-color:${C.line2}}.oa-btn.sec:hover{border-color:${C.fg}}
+.oa-btn:disabled{opacity:.4;cursor:default}
 .oa-btn.user{border-color:rgba(125,211,252,.4);color:${C.live}}
 .oa-listbtn{display:none}
 
@@ -101,6 +104,16 @@ const CSS = `
 .oa-cell.full{grid-column:1/-1;border-right:0}
 .oa-status{display:flex;align-items:center;gap:8px;margin-top:8px;font-family:${MONO};font-size:11px;letter-spacing:.12em}
 .oa-panel .oa-btn{margin:14px 16px 16px;width:calc(100% - 32px);justify-content:center}
+.oa-watch{padding:14px 16px 16px;border-top:1px solid ${C.line}}
+.oa-watch .oa-btn{margin:0;width:100%}
+.oa-watch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.oa-watch-on{display:flex;align-items:center;gap:8px;color:${C.live}}
+.oa-watch-on i{width:6px;height:6px;background:${C.live};display:block}
+.oa-th{display:flex;border:1px solid ${C.line2}}
+.oa-th button{height:26px;padding:0 10px;white-space:nowrap;background:transparent;border:0;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10px;letter-spacing:.08em}
+.oa-th button+button{border-left:1px solid ${C.line2}}
+.oa-th button.on{background:${C.fg};color:${C.bg}}
+.oa-note{margin-top:10px;font-size:12.5px;line-height:1.5;color:${C.mut}}
 
 /* sidebar */
 .oa-side{width:304px;flex-shrink:0;display:flex;flex-direction:column;background:${C.bg};border-right:1px solid ${C.line};min-height:0;z-index:15}
@@ -163,9 +176,13 @@ export default function App() {
   const [selected,   setSelected]   = useState(null)
   const [risks,      setRisks]      = useState([])
   const [screened,   setScreened]   = useState(false)
+  const [conjCount,  setConjCount]  = useState(0)
   const [loading,    setLoading]    = useState(true)
   const [loadMsg,    setLoadMsg]    = useState('Connecting to catalogue')
   const [showAuth,   setShowAuth]   = useState(false)
+  const [watched,    setWatched]    = useState([])
+  const [watchBusy,  setWatchBusy]  = useState(false)
+  const [watchErr,   setWatchErr]   = useState(null)
   const [satReady,   setSatReady]   = useState(false)
   const [hidden,     setHidden]     = useState(() => new Set())
   const [listOpen,   setListOpen]   = useState(false)
@@ -197,13 +214,17 @@ export default function App() {
     return () => clearInterval(iv)
   }, [satReady, satellites])
 
-  // Close approaches come from the server-side screening run (screen.py), refreshed every 5 minutes
+  // Close approaches come from the server-side screening run (screen.py), refreshed every 5 minutes.
+  // Signed-in users get the full list; signed-out visitors only get the count.
   useEffect(() => {
     let alive = true
-    const load = () => fetch('/api/conjunctions')
+    const load = async () => {
+      const token = supabase ? (await supabase.auth.getSession()).data?.session?.access_token : null
+      return fetch('/api/conjunctions', token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(j => {
         if (!alive) return
+        setConjCount(j.signedIn === false ? (j.count || 0) : (j.conjunctions || []).length)
         setRisks((j.conjunctions || []).map(c => ({
           id1: c.sat1_norad_id, id2: c.sat2_norad_id, sat1: c.sat1_name, sat2: c.sat2_name,
           distanceKm: Number(c.distance_km).toFixed(2), severity: c.severity, tca: c.tca_estimate,
@@ -211,10 +232,23 @@ export default function App() {
         setScreened(true)
       })
       .catch(() => {})
+    }
     load()
     const iv = setInterval(load, 5 * 60 * 1000)
     return () => { alive = false; clearInterval(iv) }
-  }, [])
+  }, [user])
+
+  // Watchlist for the signed-in user
+  const refreshWatch = useCallback(() => { if (user) loadWatchlist(user.id).then(setWatched); else setWatched([]) }, [user])
+  useEffect(() => { refreshWatch() }, [refreshWatch])
+  const watchedIds = useMemo(() => new Set(watched.map(w => w.satellite_id)), [watched])
+  const doWatch = async (fn) => {
+    setWatchBusy(true); setWatchErr(null)
+    const { error } = await fn()
+    if (error) setWatchErr(error)
+    await loadWatchlist(user.id).then(setWatched)
+    setWatchBusy(false)
+  }
 
   const riskIds = useMemo(() => new Set(risks.flatMap(r => [r.id1, r.id2])), [risks])
 
@@ -250,8 +284,9 @@ export default function App() {
         </div>
         <div className="oa-right">
           <div className="oa-stat oa-mono"><span className="oa-live" /><b>{sats.length.toLocaleString()}</b> objects</div>
-          {risks.length > 0 && (
-            <div className="oa-risk oa-mono"><i />{risks.length}<span>&nbsp;conjunction{risks.length > 1 ? 's' : ''}</span></div>
+          {conjCount > 0 && (
+            <div className="oa-risk oa-mono" style={user ? undefined : { cursor: 'pointer' }} onClick={user ? undefined : () => setShowAuth(true)}
+              title={user ? undefined : 'Sign in to see them'}><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
           )}
           {!isPro && <span className="oa-sponsor"><StatusBarAd /></span>}
           <button className={'oa-btn ' + (user ? 'user' : 'sec hide-sm')} onClick={() => setShowAuth(true)}>
@@ -264,7 +299,7 @@ export default function App() {
       {/* Body */}
       <div className="oa-body">
         {listOpen && <div className="oa-scrim" onClick={() => setListOpen(false)} />}
-        <Sidebar satellites={sats} risks={risks} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
+        <Sidebar satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
 
         <main className="oa-view">
           {loading ? (
@@ -296,7 +331,9 @@ export default function App() {
                   ))}
                   <div className="oa-cell full">
                     <div className="oa-mono oa-dim">Next 24 h</div>
-                    {(() => {
+                    {!user ? (
+                      <div className="oa-note" style={{ marginTop: 8 }}>Sign in to see close approaches predicted for this satellite.</div>
+                    ) : (() => {
                       const mine = risks.filter(r => r.id1 === sel.id || r.id2 === sel.id).sort((a, b) => a.distanceKm - b.distanceKm)
                       if (!mine.length) return (
                         <div className="oa-status" style={{ color: screened ? C.live : C.dim }}>
@@ -323,7 +360,42 @@ export default function App() {
               ) : (
                 <div className="oa-mono oa-dim" style={{ padding: '0 16px 16px' }}>Computing position…</div>
               )}
-              {!isPro && <a href="/pricing" className="oa-btn sec">Get alerts for this object →</a>}
+              <div className="oa-watch">
+                {!user ? (
+                  <>
+                    <button className="oa-btn sec" onClick={() => setShowAuth(true)}>Sign in to get alerts</button>
+                    <div className="oa-note">Get an email when anything is predicted to pass close to this satellite.</div>
+                  </>
+                ) : watchedIds.has(sel.id) ? (() => {
+                  const w = watched.find(x => x.satellite_id === sel.id)
+                  return (
+                    <>
+                      <div className="oa-watch-row">
+                        <span className="oa-watch-on oa-mono"><i />Watching</span>
+                        <div className="oa-th" role="group" aria-label="Alert distance">
+                          {THRESHOLDS.map(km => (
+                            <button key={km} className={Number(w?.threshold_km) === km ? 'on' : undefined} disabled={watchBusy}
+                              onClick={() => doWatch(() => setThreshold(user.id, sel.id, km))}>{km} KM</button>
+                          ))}
+                        </div>
+                      </div>
+                      <button className="oa-btn sec" disabled={watchBusy} onClick={() => doWatch(() => unwatch(user.id, sel.id))}>Stop watching</button>
+                      <div className="oa-note">Emails go to {user.email} when anything is predicted within {Number(w?.threshold_km) || 5} km.</div>
+                    </>
+                  )
+                })() : watched.length >= WATCH_LIMIT ? (
+                  <>
+                    <button className="oa-btn sec" disabled>Watch this satellite</button>
+                    <div className="oa-note">You're watching {WATCH_LIMIT} satellites, the current limit. Stop watching one to add this.</div>
+                  </>
+                ) : (
+                  <>
+                    <button className="oa-btn pri" disabled={watchBusy} onClick={() => doWatch(() => watch(user.id, sel, 5))}>Watch · email me close approaches</button>
+                    <div className="oa-note">Emails you when anything is predicted within 5 km in the next 24 hours.</div>
+                  </>
+                )}
+                {watchErr && <div className="oa-note" style={{ color: C.sig }}>{watchErr}</div>}
+              </div>
             </section>
           )}
         </main>

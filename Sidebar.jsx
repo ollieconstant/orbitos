@@ -4,7 +4,7 @@ import { CAT, catOf } from './theme.js'
 
 const LIMIT = 150
 
-export default function Sidebar({ satellites = [], risks = [], fmtTca = x => x, selected, onSelect, isPro = false, hidden = new Set(), onToggleCat, open = false }) {
+export default function Sidebar({ conjCount = 0, signedIn = false, onSignIn, satellites = [], risks = [], watchedIds = new Set(), fmtTca = x => x, selected, onSelect, isPro = false, hidden = new Set(), onToggleCat, open = false }) {
   const [query, setQuery] = useState('')
   const riskIds = useMemo(() => new Set(risks.flatMap(r => [r.id1, r.id2])), [risks])
   const byId = useMemo(() => new Map(satellites.map(s => [s.id, s])), [satellites])
@@ -24,9 +24,10 @@ export default function Sidebar({ satellites = [], risks = [], fmtTca = x => x, 
 
   // Conjunction objects first, then the rest
   const ordered = useMemo(() => {
-    if (!riskIds.size) return filtered
-    return [...filtered].sort((a, b) => (riskIds.has(b.id) ? 1 : 0) - (riskIds.has(a.id) ? 1 : 0))
-  }, [filtered, riskIds])
+    if (!riskIds.size && !watchedIds.size) return filtered
+    const rank = s => (watchedIds.has(s.id) ? 2 : 0) + (riskIds.has(s.id) ? 1 : 0)
+    return [...filtered].sort((a, b) => rank(b) - rank(a))
+  }, [filtered, riskIds, watchedIds])
 
   const cats = Object.keys(CAT).filter(k => counts[k])
 
@@ -66,13 +67,24 @@ export default function Sidebar({ satellites = [], risks = [], fmtTca = x => x, 
                 <div className="sub oa-mono oa-dim">{sat.id} · {alt != null ? Math.round(alt).toLocaleString() + ' km' : '—'}</div>
               </div>
               {isRisk && <span className="oa-tag oa-mono">Risk</span>}
+              {!isRisk && watchedIds.has(sat.id) && <span className="oa-tag oa-mono" style={{ color: '#7dd3fc', borderColor: 'rgba(125,211,252,.4)' }}>Watching</span>}
             </div>
           )
         })}
         {ordered.length > LIMIT && <div className="oa-more oa-mono oa-dim">Showing {LIMIT} of {ordered.length.toLocaleString()} · search to narrow</div>}
       </div>
 
-      {risks.length > 0 && (
+      {!signedIn && conjCount > 0 && (
+        <div className="oa-conj">
+          <div className="oa-conj-hd oa-mono"><span>Conjunctions</span><span>{conjCount}</span></div>
+          <div className="oa-conj-row">
+            <div className="nm">{conjCount} close approach{conjCount > 1 ? 'es' : ''} predicted in the next 24 hours.</div>
+            <button className="oa-btn sec" style={{ width: '100%', justifyContent: 'center', marginTop: 12 }} onClick={onSignIn}>Sign in to see them</button>
+          </div>
+        </div>
+      )}
+
+      {signedIn && risks.length > 0 && (
         <div className="oa-conj">
           <div className="oa-conj-hd oa-mono"><span>Conjunctions</span><span>{risks.length}</span></div>
           {risks.slice(0, 50).map((r, i) => (
