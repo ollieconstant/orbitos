@@ -118,7 +118,7 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
         if (isSel) selPt = { sx, sy, sat }
         else if (isHov) hovPt = { sx, sy, sat }
         if (sat.risk && !isSel) bracket(sx, sy, 7, 'rgba(255,90,31,0.9)')
-        if ((isStn || sat.risk) && !isSel && !isHov) labels.push({ sx, sy, sat, col: 'rgba(237,237,234,0.7)' })
+        if (isStn && !isSel && !isHov) labels.push({ sx, sy, sat, col: 'rgba(237,237,234,0.7)' })
       })
 
       ctx.font = `500 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'

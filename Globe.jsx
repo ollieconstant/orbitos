@@ -159,7 +159,7 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
       pt.outlineWidth = isSel ? 3 : 1
       pt.id = sat // used for picking
 
-      if (isSel || sat.cat === 'stations' || sat.risk) {
+      if (isSel || sat.cat === 'stations') { // conjunction objects stay as orange dots, unlabelled
         labels.add({
           position, text: sat.name.toUpperCase(), font: LABEL_FONT,
           fillColor: colorOf(isSel ? C.live : sat.risk ? C.sig : C.fg), outlineColor: colorOf(C.bg), outlineWidth: 3,
