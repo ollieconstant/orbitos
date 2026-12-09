@@ -43,7 +43,7 @@ export default function AuthModal({ user, onClose }) {
                   <div style={{ fontFamily:MONO, fontSize:11, color:C.dim }}>{user.email}</div>
                 </div>
               </div>
-              <button style={primaryBtn} onClick={()=>window.location.href='/pricing'}>Upgrade to Pro →</button>
+              <button style={primaryBtn} onClick={()=>window.location.href=window.location.pathname==='/pricing'?'/app':'/pricing'}>{window.location.pathname==='/pricing'?'Open OrbitOS →':'Plans & billing →'}</button>
               <button style={secondaryBtn} onClick={handleSignOut}>Sign out</button>
             </>
           ) : (

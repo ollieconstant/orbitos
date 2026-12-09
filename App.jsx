@@ -8,7 +8,8 @@ import { StatusBarAd, LoadingSponsor } from './AdBanner.jsx'
 import { fetchAllTLEs } from './tleService.js'
 import { useAuth } from './useAuth.js'
 import { supabase } from './supabaseClient.js'
-import { loadWatchlist, watch, unwatch, setThreshold, WATCH_LIMIT, THRESHOLDS } from './watchlist.js'
+import { loadWatchlist, watch, unwatch, setThreshold, watchLimit, THRESHOLDS } from './watchlist.js'
+import { loadPlan, openBillingPortal } from './payments.js'
 import { Logo } from './site.jsx'
 import { C, SANS, MONO, CAT, catOf } from './theme.js'
 
@@ -189,7 +190,30 @@ const CSS = `
 
 export default function App() {
   const { user } = useAuth()
-  const isPro = false
+  const [plan,       setPlan]       = useState('free')
+  const [planNote,   setPlanNote]   = useState(null)
+  const isPro = plan === 'pro'
+  const WATCH_LIMIT = watchLimit(plan)
+
+  // The user's plan comes from the profiles table, which the Stripe webhook keeps up to date
+  useEffect(() => {
+    if (!user) { setPlan('free'); return }
+    let alive = true, tries = 0
+    const upgraded = new URLSearchParams(window.location.search).has('upgraded')
+    if (upgraded) setPlanNote('Activating Pro…')
+    const check = () => loadPlan(user.id).then(p => {
+      if (!alive) return
+      setPlan(p.plan || 'free')
+      if (upgraded) {
+        if (p.plan === 'pro') { setPlanNote('Welcome to Pro'); setTimeout(() => alive && setPlanNote(null), 6000); window.history.replaceState(null, '', '/app') }
+        else if (++tries < 10) setTimeout(check, 3000) // Stripe's webhook can take a few seconds
+        else setPlanNote('Payment received. Pro will appear within a minute or two; refresh to check.')
+      }
+    })
+    check()
+    return () => { alive = false }
+  }, [user])
+  const manageBilling = () => openBillingPortal().catch(e => setPlanNote(e.message))
   const { consent, accept, decline, hasChosen } = useCookieConsent()
   const [view,       setView]       = useState('3d')
   const [satellites, setSatellites] = useState([])
@@ -316,7 +340,9 @@ export default function App() {
           <button className={'oa-btn ' + (user ? 'user' : 'sec hide-sm')} onClick={() => setShowAuth(true)}>
             {user ? user.email.split('@')[0] : 'Sign in'}
           </button>
-          <a href="/pricing" className="oa-btn pri">{isPro ? 'Pro' : 'Upgrade'}</a>
+          {isPro
+            ? <button className="oa-btn sec" onClick={manageBilling} title="Change card, billing or cancel">Pro · Manage</button>
+            : <a href="/pricing" className="oa-btn pri">Upgrade</a>}
         </div>
       </header>
 
@@ -410,7 +436,10 @@ export default function App() {
                 })() : watched.length >= WATCH_LIMIT ? (
                   <>
                     <button className="oa-btn sec" disabled>Watch this satellite</button>
-                    <div className="oa-note">You're watching {WATCH_LIMIT} satellites, the current limit. Stop watching one to add this.</div>
+                    <div className="oa-note">
+                      You're watching {WATCH_LIMIT} satellites, the {isPro ? 'Pro' : 'free'} limit.{' '}
+                      {isPro ? 'Stop watching one to add this.' : <>Stop watching one, or <a href="/pricing" style={{ textDecoration: 'underline', textUnderlineOffset: 3 }}>upgrade to Pro</a> to watch up to 25.</>}
+                    </div>
                   </>
                 ) : (
                   <>
@@ -427,6 +456,11 @@ export default function App() {
         </main>
       </div>
 
+      {planNote && (
+        <div className="oa-mono" role="status" style={{ position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 60, background: C.bg2, border: `1px solid ${C.line2}`, padding: '10px 16px', color: C.fg }}>
+          {planNote} <button className="oa-x" style={{ marginLeft: 10, fontSize: 14 }} onClick={() => setPlanNote(null)} aria-label="Dismiss">×</button>
+        </div>
+      )}
       {showAuth && <AuthModal user={user} onClose={() => setShowAuth(false)} />}
       {!hasChosen && <CookieBanner onAccept={accept} onDecline={decline} />}
     </div>

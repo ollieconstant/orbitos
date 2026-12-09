@@ -61,7 +61,8 @@ CHUNK = int(os.environ.get("CHUNK_STEPS", "180"))
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
 ALERT_FROM = os.environ.get("ALERT_FROM", "").strip() or "OrbitOS Alerts <onboarding@resend.dev>"
 APP_URL = (os.environ.get("APP_URL", "").strip() or "https://orbitos-8n5.pages.dev").rstrip("/")
-WATCH_LIMIT = int(os.environ.get("WATCH_LIMIT", "3"))  # keep in step with WATCH_LIMIT in watchlist.js
+WATCH_LIMIT = int(os.environ.get("WATCH_LIMIT", "3"))  # free plan; keep in step with WATCH_LIMITS in watchlist.js
+PRO_WATCH_LIMIT = int(os.environ.get("PRO_WATCH_LIMIT", "25"))
 MAX_EVENTS_PER_EMAIL = 10
 
 V_REL_MAX = 15.8  # km/s, upper bound on LEO closing speed
@@ -278,9 +279,13 @@ def send_alerts(found):
     if not watch:
         print("Alerts: nobody is watching any satellites yet")
         return
+    try:  # Pro users (profiles.plan = 'pro') can watch more satellites
+        pro = {p["user_id"] for p in (sb("profiles?plan=eq.pro&select=user_id&limit=100000") or [])}
+    except Exception:
+        pro = set()  # profiles table not set up yet: everyone gets the free limit
     per_user = defaultdict(list)
     for w in watch:  # enforce the watch limit here too, oldest first
-        if len(per_user[w["user_id"]]) < WATCH_LIMIT:
+        if len(per_user[w["user_id"]]) < (PRO_WATCH_LIMIT if w["user_id"] in pro else WATCH_LIMIT):
             per_user[w["user_id"]].append(w)
     by_sat = defaultdict(list)
     for ws in per_user.values():

@@ -2,7 +2,9 @@
 // Rows live in Supabase `watchlist`; row-level security lets each user see and change only their own.
 import { supabase } from './supabaseClient.js'
 
-export const WATCH_LIMIT = 3 // keep in step with WATCH_LIMIT in screen.py
+// How many satellites each plan can watch (keep in step with WATCH_LIMIT / PRO_WATCH_LIMIT in screen.py)
+export const WATCH_LIMITS = { free: 3, pro: 25 }
+export const watchLimit = plan => WATCH_LIMITS[plan] || WATCH_LIMITS.free
 export const THRESHOLDS = [1, 2, 5] // km
 
 export async function loadWatchlist(userId) {

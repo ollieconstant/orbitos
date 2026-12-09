@@ -457,29 +457,122 @@ async function onRequestOptions3() {
   return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
 }
 
-// functions/api/stripe-checkout.js
+// functions/api/_billing.js — shared helpers for checkout, billing portal and the Stripe webhook
+function svcHeaders(env, extra = {}) {
+  const h = { apikey: env.SUPABASE_SERVICE_KEY, "Content-Type": "application/json", ...extra };
+  if ((env.SUPABASE_SERVICE_KEY || "").startsWith("eyJ")) h.Authorization = `Bearer ${env.SUPABASE_SERVICE_KEY}`;
+  return h;
+}
+// Who is calling? Checks the Supabase session token sent as "Authorization: Bearer <token>".
+async function verifyUser(request, env) {
+  const auth = request.headers.get("Authorization") || "";
+  if (!auth.startsWith("Bearer ") || auth.length < 20 || !env.SUPABASE_URL) return null;
+  const keys = [env.VITE_SUPABASE_ANON_KEY, env.SUPABASE_ANON_KEY, env.SUPABASE_SERVICE_KEY].filter(Boolean);
+  for (const key of keys) {
+    const res = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: key, Authorization: auth } });
+    if (res.ok) {
+      const u = await res.json();
+      if (u?.id) return u;
+    }
+  }
+  return null;
+}
+async function getProfile(env, userId) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?user_id=eq.${encodeURIComponent(userId)}&select=*&limit=1`, { headers: svcHeaders(env) });
+  if (!res.ok) throw new Error(`profiles ${res.status}: ${(await res.text()).slice(0, 120)}`);
+  return (await res.json())[0] || null;
+}
+async function saveProfile(env, row) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?on_conflict=user_id`, {
+    method: "POST",
+    headers: svcHeaders(env, { Prefer: "resolution=merge-duplicates,return=minimal" }),
+    body: JSON.stringify({ ...row, updated_at: (/* @__PURE__ */ new Date()).toISOString() })
+  });
+  if (!res.ok) throw new Error(`save profile ${res.status}: ${(await res.text()).slice(0, 160)}`);
+}
+async function stripeApi(env, path, params = null, method = "POST") {
+  const res = await fetch(`https://api.stripe.com/v1/${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: params ? new URLSearchParams(params) : void 0
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data?.error?.message || `Stripe ${res.status}`);
+  return data;
+}
+// Subscription status → OrbitOS plan. past_due keeps Pro while Stripe retries the card.
+var PRO_STATUSES = /* @__PURE__ */ new Set(["active", "trialing", "past_due"]);
+var planFor = (status) => PRO_STATUSES.has(status) ? "pro" : "free";
+var jsonRes = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
+
+// functions/api/stripe-checkout.js — POST { billing: "monthly" | "annual" }, signed-in users only
 var stripe_checkout_exports = {};
 __export(stripe_checkout_exports, {
   onRequestOptions: () => onRequestOptions4,
   onRequestPost: () => onRequestPost3
 });
 async function onRequestPost3({ request, env }) {
-  const headers = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
-  const { plan = "pro", billing = "monthly", email } = await request.json();
-  const PRICES = { pro: { monthly: env.STRIPE_PRO_MONTHLY_PRICE_ID, annual: env.STRIPE_PRO_ANNUAL_PRICE_ID } };
-  const priceId = PRICES[plan]?.[billing];
-  if (!priceId) return new Response(JSON.stringify({ error: "Invalid plan/billing" }), { status: 400, headers });
-  const baseUrl = env.APP_URL || "https://orbitos-8n5.pages.dev";
-  const res = await fetch("https://api.stripe.com/v1/checkout/sessions", { method: "POST", headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ mode: "subscription", "payment_method_types[]": "card", "line_items[0][price]": priceId, "line_items[0][quantity]": "1", ...email ? { customer_email: email } : {}, success_url: `${baseUrl}/dashboard?session_id={CHECKOUT_SESSION_ID}`, cancel_url: `${baseUrl}/pricing`, "subscription_data[trial_period_days]": "14" }) });
-  const session = await res.json();
-  if (!res.ok) return new Response(JSON.stringify({ error: session.error?.message || "Stripe error" }), { status: 500, headers });
-  return new Response(JSON.stringify({ url: session.url }), { headers });
+  if (!env.STRIPE_SECRET_KEY) return jsonRes({ error: "Payments aren't set up yet" }, 503);
+  const user = await verifyUser(request, env);
+  if (!user) return jsonRes({ error: "Sign in first" }, 401);
+  let billing = "monthly";
+  try {
+    billing = (await request.json())?.billing === "annual" ? "annual" : "monthly";
+  } catch {
+  }
+  const priceId = billing === "annual" ? env.STRIPE_PRO_ANNUAL_PRICE_ID : env.STRIPE_PRO_MONTHLY_PRICE_ID;
+  if (!priceId) return jsonRes({ error: `No Stripe price set for ${billing} billing` }, 503);
+  try {
+    const profile = await getProfile(env, user.id);
+    if (profile?.plan === "pro") return jsonRes({ error: "You're already on Pro" }, 409);
+    const base = env.APP_URL || new URL(request.url).origin;
+    const params = {
+      mode: "subscription",
+      "line_items[0][price]": priceId,
+      "line_items[0][quantity]": "1",
+      client_reference_id: user.id,
+      "metadata[user_id]": user.id,
+      "subscription_data[metadata][user_id]": user.id,
+      allow_promotion_codes: "true",
+      success_url: `${base}/app?upgraded=1`,
+      cancel_url: `${base}/pricing`
+    };
+    if (profile?.stripe_customer_id) params.customer = profile.stripe_customer_id;
+    else {
+      params.customer_email = user.email;
+      params["subscription_data[trial_period_days]"] = "14";
+    }
+    const session = await stripeApi(env, "checkout/sessions", params);
+    return jsonRes({ url: session.url });
+  } catch (err) {
+    return jsonRes({ error: err.message }, 500);
+  }
 }
 async function onRequestOptions4() {
-  return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
+  return new Response(null, { headers: { "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type, Authorization" } });
 }
 
-// functions/api/stripe-webhook.js
+// functions/api/billing-portal.js — POST, signed-in Pro users: link to Stripe's billing portal
+var billing_portal_exports = {};
+__export(billing_portal_exports, {
+  onRequestPost: () => onRequestPostPortal
+});
+async function onRequestPostPortal({ request, env }) {
+  if (!env.STRIPE_SECRET_KEY) return jsonRes({ error: "Payments aren't set up yet" }, 503);
+  const user = await verifyUser(request, env);
+  if (!user) return jsonRes({ error: "Sign in first" }, 401);
+  try {
+    const profile = await getProfile(env, user.id);
+    if (!profile?.stripe_customer_id) return jsonRes({ error: "No subscription found for this account" }, 404);
+    const base = env.APP_URL || new URL(request.url).origin;
+    const portal = await stripeApi(env, "billing_portal/sessions", { customer: profile.stripe_customer_id, return_url: `${base}/app` });
+    return jsonRes({ url: portal.url });
+  } catch (err) {
+    return jsonRes({ error: err.message }, 500);
+  }
+}
+
+// functions/api/stripe-webhook.js — keeps profiles.plan in step with Stripe
 var stripe_webhook_exports = {};
 __export(stripe_webhook_exports, {
   onRequestPost: () => onRequestPost4
@@ -487,90 +580,93 @@ __export(stripe_webhook_exports, {
 async function verifyStripeSignature(body, signature, secret) {
   try {
     const parts = signature.split(",");
-    const timestamp = parts.find((p) => p.startsWith("t=")).slice(2);
-    const v1 = parts.find((p) => p.startsWith("v1=")).slice(3);
+    const timestamp = parts.find((p) => p.startsWith("t="))?.slice(2);
+    const sigs = parts.filter((p) => p.startsWith("v1=")).map((p) => p.slice(3));
+    if (!timestamp || !sigs.length) return false;
     if (Math.abs(Date.now() / 1e3 - parseInt(timestamp)) > 300) return false;
-    const payload = `${timestamp}.${body}`;
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"]
-    );
-    const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-    const hex = Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
-    return hex === v1;
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${timestamp}.${body}`));
+    const hex = Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    // constant-time comparison against each v1 signature
+    return sigs.some((s) => s.length === hex.length && [...s].reduce((d, c, i) => d | c.charCodeAt(0) ^ hex.charCodeAt(i), 0) === 0);
   } catch {
     return false;
   }
 }
-async function sendEmail(apiKey, { to, subject, html }) {
+async function sendEmail(env, { to, subject, html }) {
+  if (!env.RESEND_API_KEY || !to) return;
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
-    body: JSON.stringify({ from: "OrbitOS <hello@orbitos.space>", to: [to], subject, html })
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.RESEND_API_KEY}` },
+    body: JSON.stringify({ from: env.EMAIL_FROM || "OrbitOS <onboarding@resend.dev>", to: [to], subject, html })
   });
   if (!res.ok) console.error("[Email] Failed:", await res.text());
 }
+var emailHtml = (title, body, cta, href) => `<div style="background:#050607;padding:32px 24px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#ededea"><div style="max-width:520px;margin:0 auto"><div style="font-weight:600;letter-spacing:.32em;font-size:12px;margin-bottom:28px">ORBITOS</div><div style="font-size:24px;font-weight:500;letter-spacing:-.02em;margin-bottom:10px">${title}</div><div style="font-size:15px;color:#9a9ea5;line-height:1.6;margin-bottom:24px">${body}</div><a href="${href}" style="display:block;background:#ededea;color:#050607;text-align:center;padding:13px;font-family:Menlo,monospace;font-size:11px;letter-spacing:.14em;text-decoration:none">${cta}</a></div></div>`;
+async function userIdForSubscription(env, sub) {
+  if (sub.metadata?.user_id) return sub.metadata.user_id;
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?stripe_customer_id=eq.${encodeURIComponent(sub.customer)}&select=user_id&limit=1`, { headers: svcHeaders(env) });
+  return res.ok ? (await res.json())[0]?.user_id || null : null;
+}
+var periodEnd = (sub) => {
+  const t = sub.current_period_end ?? sub.items?.data?.[0]?.current_period_end;
+  return t ? new Date(t * 1e3).toISOString() : null;
+};
 async function onRequestPost4({ request, env }) {
   const body = await request.text();
   const signature = request.headers.get("stripe-signature");
-  if (!signature || !env.STRIPE_WEBHOOK_SECRET) {
-    return new Response("Missing signature", { status: 400 });
-  }
-  const valid = await verifyStripeSignature(body, signature, env.STRIPE_WEBHOOK_SECRET);
-  if (!valid) {
-    return new Response("Invalid signature", { status: 400 });
-  }
+  if (!signature || !env.STRIPE_WEBHOOK_SECRET) return new Response("Missing signature", { status: 400 });
+  if (!await verifyStripeSignature(body, signature, env.STRIPE_WEBHOOK_SECRET)) return new Response("Invalid signature", { status: 400 });
   let event;
   try {
     event = JSON.parse(body);
   } catch {
     return new Response("Invalid JSON", { status: 400 });
   }
-  const appUrl = env.APP_URL || "https://orbitos-8n5.pages.dev";
-  switch (event.type) {
-    case "checkout.session.completed": {
-      const email = event.data.object.customer_email || event.data.object.customer_details?.email;
-      if (email && env.RESEND_API_KEY) {
-        await sendEmail(env.RESEND_API_KEY, {
-          to: email,
+  const appUrl = env.APP_URL || new URL(request.url).origin;
+  const obj = event.data?.object || {};
+  try {
+    switch (event.type) {
+      case "checkout.session.completed": {
+        const userId = obj.client_reference_id || obj.metadata?.user_id;
+        if (!userId || obj.mode !== "subscription") break;
+        let status = "active", end = null;
+        if (obj.subscription) {
+          const sub = await stripeApi(env, `subscriptions/${obj.subscription}`, null, "GET");
+          status = sub.status;
+          end = periodEnd(sub);
+        }
+        await saveProfile(env, { user_id: userId, plan: planFor(status), plan_status: status, stripe_customer_id: obj.customer, stripe_subscription_id: obj.subscription, current_period_end: end });
+        await sendEmail(env, {
+          to: obj.customer_details?.email || obj.customer_email,
           subject: "Welcome to OrbitOS Pro",
-          html: `<div style="background:#0a1020;font-family:system-ui;padding:32px;color:#cbd5e1;max-width:520px;margin:0 auto"><div style="color:#38bdf8;font-size:20px;font-weight:700;margin-bottom:16px">OrbitOS</div><h1 style="color:#f1f5f9;font-size:22px;margin-bottom:12px">Welcome to Pro</h1><p style="color:rgba(148,163,184,0.7);line-height:1.8;margin-bottom:20px">You now have full access to OrbitOS Pro. Your 14-day free trial has started.</p><a href="${appUrl}/app" style="display:block;text-align:center;background:#38bdf8;color:#0f172a;padding:12px;border-radius:8px;font-weight:700;text-decoration:none">Open OrbitOS</a></div>`
+          html: emailHtml("Welcome to Pro", status === "trialing" ? "Your 14-day free trial has started. You can watch up to 25 satellites, and ads are gone." : "You can now watch up to 25 satellites, and ads are gone.", "OPEN ORBITOS", `${appUrl}/app`)
         });
+        break;
       }
-      break;
-    }
-    case "customer.subscription.deleted": {
-      const custRes = await fetch(`https://api.stripe.com/v1/customers/${event.data.object.customer}`, {
-        headers: { "Authorization": `Bearer ${env.STRIPE_SECRET_KEY}` }
-      });
-      const cust = await custRes.json();
-      if (cust.email && env.RESEND_API_KEY) {
-        await sendEmail(env.RESEND_API_KEY, {
-          to: cust.email,
-          subject: "Your OrbitOS Pro subscription has ended",
-          html: `<div style="background:#0a1020;font-family:system-ui;padding:32px;color:#cbd5e1;max-width:520px;margin:0 auto"><div style="color:#38bdf8;font-size:20px;font-weight:700;margin-bottom:16px">OrbitOS</div><h1 style="color:#f1f5f9;font-size:20px;margin-bottom:12px">Subscription ended</h1><p style="color:rgba(148,163,184,0.6);line-height:1.8;margin-bottom:20px">Your account has moved to the free plan. Your data is saved.</p><a href="${appUrl}/pricing" style="display:block;text-align:center;background:#38bdf8;color:#0f172a;padding:12px;border-radius:8px;font-weight:700;text-decoration:none">Resubscribe</a></div>`
-        });
+      case "customer.subscription.created":
+      case "customer.subscription.updated":
+      case "customer.subscription.deleted": {
+        const userId = await userIdForSubscription(env, obj);
+        if (!userId) break;
+        const status = event.type === "customer.subscription.deleted" ? "canceled" : obj.status;
+        await saveProfile(env, { user_id: userId, plan: planFor(status), plan_status: status, stripe_customer_id: obj.customer, stripe_subscription_id: obj.id, current_period_end: periodEnd(obj) });
+        if (event.type === "customer.subscription.deleted") {
+          const cust = await stripeApi(env, `customers/${obj.customer}`, null, "GET").catch(() => null);
+          await sendEmail(env, { to: cust?.email, subject: "Your OrbitOS Pro subscription has ended", html: emailHtml("Subscription ended", "Your account is back on the free plan. Your watched satellites are kept; alerts continue for the first 3.", "RESUBSCRIBE", `${appUrl}/pricing`) });
+        }
+        break;
       }
-      break;
-    }
-    case "invoice.payment_failed": {
-      const email = event.data.object.customer_email;
-      if (email && env.RESEND_API_KEY) {
-        await sendEmail(env.RESEND_API_KEY, {
-          to: email,
-          subject: "Action needed: OrbitOS payment failed",
-          html: `<div style="background:#0a1020;font-family:system-ui;padding:32px;color:#cbd5e1;max-width:520px;margin:0 auto"><div style="color:#38bdf8;font-size:20px;font-weight:700;margin-bottom:16px">OrbitOS</div><h1 style="color:#f87171;font-size:20px;margin-bottom:12px">Payment failed</h1><p style="color:rgba(148,163,184,0.6);line-height:1.8;margin-bottom:20px">We could not process your payment. Please update your payment method.</p><a href="${appUrl}/dashboard/billing" style="display:block;text-align:center;background:#f87171;color:#fff;padding:12px;border-radius:8px;font-weight:700;text-decoration:none">Update payment method</a></div>`
-        });
+      case "invoice.payment_failed": {
+        await sendEmail(env, { to: obj.customer_email, subject: "Action needed: OrbitOS payment failed", html: emailHtml("Payment failed", "We couldn't take your latest payment. Update your card to keep Pro; Stripe will retry automatically.", "MANAGE BILLING", `${appUrl}/app`) });
+        break;
       }
-      break;
     }
+  } catch (err) {
+    // A non-2xx makes Stripe retry the event later
+    return new Response(`Webhook handling failed: ${err.message}`, { status: 500 });
   }
-  return new Response(JSON.stringify({ received: true }), {
-    headers: { "Content-Type": "application/json" }
-  });
+  return new Response(JSON.stringify({ received: true }), { headers: { "Content-Type": "application/json" } });
 }
 
 // functions/api/v1/satellites.js
@@ -711,6 +807,7 @@ var ROUTES = {
   // "/api/send-alert" removed: it let anyone send email through your Resend account. Alerts now go out from screen.py.
   "/api/stripe-checkout": stripe_checkout_exports,
   "/api/stripe-webhook": stripe_webhook_exports,
+  "/api/billing-portal": billing_portal_exports,
   "/api/v1/satellites": satellites_exports2,
   "/api/conjunctions": conjunctions_exports
 };

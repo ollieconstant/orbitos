@@ -1,5 +1,8 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { CSS, Arrow, useReveal, SiteNav, SiteFooter } from './site.jsx'
+import AuthModal from './AuthModal.jsx'
+import { useAuth } from './useAuth.js'
+import { loadPlan, startCheckout, openBillingPortal } from './payments.js'
 
 const PLANS = [
   {
@@ -26,7 +29,7 @@ const PLANS = [
 ]
 
 const FAQS = [
-  { q: 'Can I cancel at any time?', a: 'Yes. Pro plans can be cancelled any time from your dashboard. You keep access until the end of your billing period.' },
+  { q: 'Can I cancel at any time?', a: 'Yes. Click Pro · Manage in the tracker (or Manage your plan here) to open the billing portal, where you can cancel in a couple of clicks. You keep Pro until the end of the period you’ve paid for.' },
   { q: 'How accurate is the conjunction data?', a: 'OrbitOS propagates every object with SGP4, the standard model behind public satellite catalogues. Position accuracy is typically within 1–10 km for LEO objects, with element sets refreshed every 6 hours.' },
   { q: 'Do you offer student or academic discounts?', a: 'Yes — universities and research institutions get 50% off Pro. Email us from your institutional address.' },
   { q: 'Can I integrate OrbitOS into my ground station software?', a: 'Yes. Pro and Enterprise include full REST API access, with webhooks for real-time conjunction alerts.' },
@@ -106,7 +109,28 @@ const PCSS = `
 export default function Pricing() {
   const [annual, setAnnual] = useState(false)
   const [openFaq, setOpenFaq] = useState(0)
+  const { user } = useAuth()
+  const [plan, setPlan] = useState('free')
+  const [busy, setBusy] = useState(false)
+  const [payErr, setPayErr] = useState(null)
+  const [pending, setPending] = useState(false) // wants checkout once signed in
+  const [showAuth, setShowAuth] = useState(false)
   useReveal()
+
+  useEffect(() => { if (user) loadPlan(user.id).then(p => setPlan(p.plan || 'free')); else setPlan('free') }, [user])
+
+  const go = async (fn) => {
+    setBusy(true); setPayErr(null)
+    try { await fn() } catch (e) { setPayErr(e.message); setBusy(false) }
+  }
+  const choosePro = () => {
+    if (!user) { setPending(true); setShowAuth(true); return }
+    go(() => plan === 'pro' ? openBillingPortal() : startCheckout(annual ? 'annual' : 'monthly'))
+  }
+  // Carry on to checkout straight after signing in
+  useEffect(() => {
+    if (user && pending) { setPending(false); setShowAuth(false); loadPlan(user.id).then(p => p.plan === 'pro' ? setPlan('pro') : go(() => startCheckout(annual ? 'annual' : 'monthly'))) }
+  }, [user, pending])
 
   return (
     <div className="ox">
@@ -145,7 +169,16 @@ export default function Pricing() {
                     {amt > 0 ? (annual ? `Billed £${(amt * 12).toLocaleString()} yearly` : 'Billed monthly') : amt === 0 ? 'Free forever' : 'Volume & contract pricing'}
                   </div>
                   <p className="d">{p.desc}</p>
-                  <a href={p.href} className={'ox-btn ' + (p.popular ? 'pri' : 'sec')}>{p.cta} <Arrow /></a>
+                  {p.name === 'Pro' ? (
+                    <>
+                      <button className="ox-btn pri" style={{ cursor: busy ? 'wait' : 'pointer' }} disabled={busy} onClick={choosePro}>
+                        {busy ? 'Opening Stripe…' : plan === 'pro' ? 'Manage your plan' : user ? 'Start 14-day free trial' : p.cta} <Arrow />
+                      </button>
+                      {payErr && <div className="ox-mono" style={{ color: 'var(--sig)', marginTop: 10, textTransform: 'none', letterSpacing: 0, fontSize: 12 }}>{payErr}</div>}
+                    </>
+                  ) : (
+                    <a href={p.href} className={'ox-btn ' + (p.popular ? 'pri' : 'sec')}>{p.cta} <Arrow /></a>
+                  )}
                   <ul className="op-feats">
                     {p.features.map(f => <li key={f}><span>+</span>{f}</li>)}
                     {p.missing.map(f => <li key={f} className="no"><span>—</span>{f}</li>)}
@@ -196,6 +229,7 @@ export default function Pricing() {
       </section>
 
       <SiteFooter />
+      {showAuth && <AuthModal user={user} onClose={() => { setShowAuth(false); setPending(false) }} />}
     </div>
   )
 }
