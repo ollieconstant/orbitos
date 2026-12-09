@@ -9,26 +9,21 @@ jobs:
   screen:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
     steps:
-      - name: Refresh satellite data
-        # Calls your site's /api/ingest (INGEST_URL secret = the full link including ?key=...).
-        # If CelesTrak is busy this step fails softly and screening uses the last good data.
-        continue-on-error: true
-        run: |
-          if [ -z "$INGEST_URL" ]; then echo "INGEST_URL secret not set - skipping refresh"; exit 1; fi
-          curl -sS --max-time 120 -w "\nHTTP %{http_code}\n" "$INGEST_URL"
-        env:
-          INGEST_URL: ${{ secrets.INGEST_URL }}
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install dependencies
         run: pip install "sgp4>=2.23" numpy scipy
+      - name: Refresh satellite data
+        continue-on-error: true   # if CelesTrak is busy, screen the last good data
+        run: python ingest.py
       - name: Screen for conjunctions
         run: python screen.py
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_FROM: ${{ secrets.ALERT_FROM }}
