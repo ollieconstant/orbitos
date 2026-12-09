@@ -114,13 +114,17 @@ def load_catalogue():
 def build_satrecs(rows, now):
     sats, meta, seen = [], [], set()
     build_satrecs.stale = 0
+    build_satrecs.bad = 0
     build_satrecs.newest = None
     for r in rows:
         if r["norad_id"] in seen:
             continue
         try:
             s = Satrec.twoline2rv(r["tle1"], r["tle2"])
-        except Exception:
+        except Exception as e:
+            build_satrecs.bad += 1
+            if build_satrecs.bad <= 3:
+                print(f"  could not read element set for {r['norad_id']}: {e}\n    {r['tle1']}\n    {r['tle2']}")
             continue
         epoch = datetime(2000 + s.epochyr if s.epochyr < 57 else 1900 + s.epochyr, 1, 1, tzinfo=timezone.utc) + timedelta(days=s.epochdays - 1)
         if build_satrecs.newest is None or epoch > build_satrecs.newest:
@@ -347,6 +351,8 @@ def main():
           f"Loaded {len(rows)} element sets, screening {len(sats)} objects")
     if build_satrecs.stale:
         print(f"Skipped {build_satrecs.stale} element sets older than {MAX_EPOCH_AGE_DAYS:g} days")
+    if build_satrecs.bad:
+        print(f"Skipped {build_satrecs.bad} element sets that couldn't be read")
     # Refuse to publish results from stale data: fail loudly (GitHub emails you) and keep the last good results
     if age_h is None or age_h > 48 or len(sats) < MIN_OBJECTS:
         sys.exit(f"Satellite data looks stale or missing ({len(sats)} usable objects, newest "
