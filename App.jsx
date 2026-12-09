@@ -149,6 +149,8 @@ const CSS = `
 .oa-conj-row .nm{font-size:13px}
 .oa-conj-row .sub{margin-top:3px;font-size:10px}
 .oa-scrim{display:none}
+.oa-credit{position:absolute;left:14px;z-index:5;font-size:9.5px;color:${C.dim};opacity:.8}
+.oa-credit:hover{color:${C.mut}}
 
 @media (max-width:900px){
   .oa-stat.hide-md,.oa-sponsor{display:none}
@@ -398,6 +400,8 @@ export default function App() {
               </div>
             </section>
           )}
+          <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
+            style={{ bottom: view === '2d' && !isPro ? 40 : 12 }}>Data: CelesTrak</a>
         </main>
       </div>
 

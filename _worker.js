@@ -214,6 +214,10 @@ async function onRequestGet3({ request, env }) {
     } catch (err) {
       groups[g.key] = 0;
       errors.push(`${g.key}: ${err.message}`);
+      // CelesTrak asks automated clients to stop at the first error rather than keep requesting
+      const rest = GROUPS.slice(GROUPS.indexOf(g) + 1).map((x) => x.key);
+      if (rest.length) errors.push(`stopped early; skipped ${rest.join(", ")}`);
+      break;
     }
   }
   const all = [...byId.values()];
@@ -251,26 +255,115 @@ async function onRequestGet3({ request, env }) {
   }
   return json({ status, duration_ms: duration, fetched: all.length, stored, groups, errors }, status === "failed" ? 502 : 200);
 }
+// CelesTrak CSV (OMM mean elements) → TLE lines, including Alpha-5 catalogue numbers.
+// CelesTrak stopped publishing TLE text for objects numbered 100000+ (they don't fit the
+// 5-digit field), but the same mean elements are in the CSV. We format them back into TLE
+// lines ourselves, using Alpha-5 (A0000 = 100000) for the satellite number, so everything
+// downstream (satellite.js in the tracker, sgp4 in screen.py) keeps working unchanged.
+
+const OMM_ALPHA5 = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // I and O are skipped
+
+function ommSatnum(n) {
+  if (n < 100000) return String(n).padStart(5, "0");
+  const lead = Math.floor(n / 10000);
+  if (lead - 10 >= OMM_ALPHA5.length) throw new Error(`catalogue number ${n} is beyond Alpha-5`);
+  return OMM_ALPHA5[lead - 10] + String(n % 10000).padStart(4, "0");
+}
+
+// TLE "assumed decimal point" exponent field, e.g. -0.000011606 → "-11606-4"
+function ommExp(v) {
+  if (!v) return " 00000-0";
+  let e = Math.floor(Math.log10(Math.abs(v))) + 1;
+  let m = Math.round((Math.abs(v) / Math.pow(10, e)) * 1e5);
+  if (m >= 100000) { m = Math.round(m / 10); e += 1; }
+  return (v < 0 ? "-" : " ") + String(m).padStart(5, "0") + (e < 0 ? "-" : "+") + Math.min(Math.abs(e), 9);
+}
+
+function ommNdot(v) {
+  const s = Math.abs(v).toFixed(8).replace(/^0/, ""); // ".00002182"
+  return (v < 0 ? "-" : " ") + s;
+}
+
+function tleChecksum(line) {
+  let sum = 0;
+  for (const ch of line) {
+    if (ch >= "0" && ch <= "9") sum += ch.charCodeAt(0) - 48;
+    else if (ch === "-") sum += 1;
+  }
+  return String(sum % 10);
+}
+
+const ommFix = (v, w, d) => Number(v).toFixed(d).padStart(w, " ");
+
+function ommToTle(o) {
+  const n = parseInt(o.NORAD_CAT_ID, 10);
+  const id = ommSatnum(n);
+  // Parse the epoch by hand: CelesTrak gives microseconds, which Date would round away
+  const em = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(o.EPOCH || "");
+  if (!em) throw new Error(`bad EPOCH for ${n}`);
+  const year = +em[1];
+  const day = (Date.UTC(year, +em[2] - 1, +em[3]) - Date.UTC(year, 0, 1)) / 864e5 + 1;
+  const doy = day + (+em[4] * 3600 + +em[5] * 60 + parseFloat(em[6])) / 86400;
+  const epoch = String(year % 100).padStart(2, "0") + doy.toFixed(8).padStart(12, "0");
+  const m = /^(\d{4})-(\d{3})([A-Z]{0,3})$/.exec((o.OBJECT_ID || "").trim());
+  const intl = (m ? m[1].slice(2) + m[2] + m[3] : "").padEnd(8, " ");
+  const elset = String(parseInt(o.ELEMENT_SET_NO, 10) || 999).slice(-4).padStart(4, " ");
+  const cls = (o.CLASSIFICATION_TYPE || "U").trim()[0] || "U";
+
+  const l1 = `1 ${id}${cls} ${intl} ${epoch} ${ommNdot(+o.MEAN_MOTION_DOT || 0)} ${ommExp(+o.MEAN_MOTION_DDOT || 0)} ${ommExp(+o.BSTAR || 0)} 0 ${elset}`;
+  const ecc = String(Math.round(+o.ECCENTRICITY * 1e7)).padStart(7, "0").slice(-7);
+  const rev = String((parseInt(o.REV_AT_EPOCH, 10) || 0) % 100000).padStart(5, " ");
+  const l2 = `2 ${id} ${ommFix(o.INCLINATION, 8, 4)} ${ommFix(o.RA_OF_ASC_NODE, 8, 4)} ${ecc} ${ommFix(o.ARG_OF_PERICENTER, 8, 4)} ${ommFix(o.MEAN_ANOMALY, 8, 4)} ${ommFix(o.MEAN_MOTION, 11, 8)}${rev}`;
+  if (l1.length !== 68 || l2.length !== 68) throw new Error(`bad TLE length for ${n}`);
+  return { noradId: n, tle1: l1 + tleChecksum(l1), tle2: l2 + tleChecksum(l2) };
+}
+
+// Minimal CSV parser (handles quoted fields with commas and doubled quotes)
+function parseCsv(text) {
+  const rows = [];
+  let row = [], field = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') q = false;
+      else field += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(field); field = ""; }
+    else if (c === "\n" || c === "\r") {
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  if (field !== "" || row.length) { row.push(field); rows.push(row); }
+  if (!rows.length) return [];
+  const head = rows[0].map(h => h.trim());
+  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
+}
+
+const OMM_REQUIRED = ["OBJECT_NAME", "NORAD_CAT_ID", "EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION",
+  "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY", "BSTAR", "MEAN_MOTION_DOT"];
+
 async function fetchGroup(group) {
-  const res = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(group)}&FORMAT=tle`, {
-    headers: { "User-Agent": "OrbitOS/1.0 (+https://orbitos-8n5.pages.dev)" }
+  // CSV (OMM) instead of TLE text: CelesTrak no longer publishes TLEs for catalogue numbers 100000+
+  const res = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(group)}&FORMAT=csv`, {
+    headers: { "User-Agent": "OrbitOS/1.0 (+https://orbitos-8n5.pages.dev)", "Accept-Encoding": "gzip, br" }
   });
   if (!res.ok) throw new Error(`Celestrak HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 140).trim()}`);
   const text = await res.text();
-  if (!text.includes("\n1 ")) throw new Error(`Celestrak: ${text.slice(0, 120).trim() || "empty response"}`);
-  return parseTLE(text);
-}
-function parseTLE(text) {
-  const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+  const rows = parseCsv(text);
+  if (!rows.length || !rows[0].NORAD_CAT_ID) throw new Error(`Celestrak: ${text.slice(0, 120).trim() || "empty response"}`);
+  const missing = OMM_REQUIRED.filter((k) => !(k in rows[0]));
+  if (missing.length) throw new Error(`Celestrak CSV is missing columns: ${missing.join(", ")}`);
   const out = [];
-  for (let i = 0; i + 2 < lines.length; ) {
-    const name = lines[i], l1 = lines[i + 1], l2 = lines[i + 2];
-    if (l1.startsWith("1 ") && l2.startsWith("2 ") && l1.length >= 69 && l2.length >= 69) {
-      const noradId = parseInt(l1.slice(2, 7), 10);
-      if (!isNaN(noradId)) out.push({ name: name.replace(/^0 /, "").trim(), tle1: l1, tle2: l2, noradId });
-      i += 3;
-    } else {
-      i += 1;
+  for (const r of rows) {
+    try {
+      const t = ommToTle(r);
+      out.push({ name: (r.OBJECT_NAME || String(t.noradId)).trim(), tle1: t.tle1, tle2: t.tle2, noradId: t.noradId });
+    } catch {
+      // skip a malformed row rather than failing the whole group
     }
   }
   return out;
