@@ -8,16 +8,18 @@ const R = { x: 0, y: 0, w: 1, h: 1 }
 const lx = lon => R.x + ((lon + 180) / 360) * R.w
 const ly = lat => R.y + ((90 - lat) / 180) * R.h
 
-export default function MapView2D({ satellites = [], selected, onSelect, isPro = false }) {
+export default function MapView2D({ satellites = [], selected, onSelect, isPro = false, track = null }) {
   const canvasRef = useRef(null)
   const stateRef  = useRef({ hovered: null })
   const animRef   = useRef(null)
   const satsRef   = useRef(satellites)
   const selRef    = useRef(selected)
+  const trackRef  = useRef(track)
   const mapRef    = useRef(null) // cached static basemap
 
   useEffect(() => { satsRef.current = satellites }, [satellites])
   useEffect(() => { selRef.current  = selected   }, [selected])
+  useEffect(() => { trackRef.current = track     }, [track])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -93,12 +95,16 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
       if (mapRef.current) ctx.drawImage(mapRef.current, 0, 0)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
-      // Crosshair through the selected object
-      if (sel?.position) {
-        const sx = lx(sel.position.lon), sy = ly(sel.position.lat)
-        ctx.strokeStyle = 'rgba(125,211,252,0.25)'; ctx.lineWidth = 1; ctx.setLineDash([3, 4])
-        ctx.beginPath(); ctx.moveTo(R.x, sy); ctx.lineTo(R.x + R.w, sy); ctx.moveTo(sx, R.y); ctx.lineTo(sx, R.y + R.h); ctx.stroke()
-        ctx.setLineDash([])
+      // Ground track of the selected satellite (faint behind, bright ahead), split at the date line
+      const tr = trackRef.current
+      if (sel && tr && tr.length > 1) {
+        ctx.lineWidth = 1.5
+        for (let i = 1; i < tr.length; i++) {
+          const a = tr[i - 1], b = tr[i]
+          if (Math.abs(b.lon - a.lon) > 180) continue
+          ctx.strokeStyle = b.past ? 'rgba(125,211,252,0.25)' : 'rgba(125,211,252,0.8)'
+          ctx.beginPath(); ctx.moveTo(lx(a.lon), ly(a.lat)); ctx.lineTo(lx(b.lon), ly(b.lat)); ctx.stroke()
+        }
       }
 
       const hov = stateRef.current.hovered

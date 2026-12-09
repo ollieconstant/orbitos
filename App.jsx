@@ -37,6 +37,21 @@ function propagate(sat, now) {
   } catch (e) { return null }
 }
 
+// The selected satellite's path: one full orbit ahead of now, plus a short stretch behind it
+function orbitTrack(sat, now = Date.now()) {
+  const n = parseFloat((sat?.tle2 || '').slice(52, 63)) // revs per day
+  if (!n || !window.satellite) return null
+  const periodMs = 864e5 / n
+  const steps = 240, from = now - periodMs * 0.15, to = now + periodMs
+  const pts = []
+  for (let i = 0; i <= steps; i++) {
+    const t = from + (to - from) * i / steps
+    const p = propagate(sat, t)
+    if (p) pts.push({ ...p, past: t < now })
+  }
+  return pts.length > 1 ? pts : null
+}
+
 const regime = alt => alt == null ? '—' : alt < 2000 ? 'LEO' : Math.abs(alt - 35786) < 600 ? 'GEO' : alt < 35286 ? 'MEO' : 'HEO'
 const fmtTca = iso => {
   const t = new Date(iso), mins = Math.round((t - Date.now()) / 60000)
@@ -313,6 +328,18 @@ export default function App() {
   // Keep the selected panel in sync with fresh positions
   const sel = selected ? sats.find(s => s.id === selected.id) || selected : null
 
+  // Recompute the selected satellite's path when the selection changes, then once a minute
+  const [track, setTrack] = useState(null)
+  const selId = sel?.id, selTle = sel?.tle1
+  useEffect(() => {
+    if (!selId || !satReady) { setTrack(null); return }
+    const s = satellites.find(x => x.id === selId)
+    const run = () => setTrack(orbitTrack(s))
+    run()
+    const iv = setInterval(run, 60000)
+    return () => clearInterval(iv)
+  }, [selId, selTle, satReady])
+
   const toggleCat = cat => setHidden(h => { const n = new Set(h); n.has(cat) ? n.delete(cat) : n.add(cat); return n })
   const pick = useCallback(s => { setSelected(s); if (s) setListOpen(false) }, [])
 
@@ -360,9 +387,9 @@ export default function App() {
               {!isPro && <LoadingSponsor />}
             </div>
           ) : view === '3d' ? (
-            <Globe satellites={shown} selected={sel} onSelectSat={pick} />
+            <Globe satellites={shown} selected={sel} onSelectSat={pick} track={track} />
           ) : (
-            <MapView2D satellites={shown} selected={sel} onSelect={pick} isPro={isPro} />
+            <MapView2D satellites={shown} selected={sel} onSelect={pick} isPro={isPro} track={track} />
           )}
 
 

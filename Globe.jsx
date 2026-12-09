@@ -35,10 +35,11 @@ function addWireframe(viewer, Cesium) {
   }
 }
 
-export default function Globe({ satellites=[], selected, onSelectSat, onViewerReady, orbitPaths={} }) {
+export default function Globe({ satellites=[], selected, onSelectSat, onViewerReady, track=null }) {
   const containerRef = useRef(null)
   const viewerRef    = useRef(null)
   const pointsRef    = useRef(null)
+  const pathRef      = useRef(null)
   const labelsRef    = useRef(null)
   const byIdRef      = useRef(new Map())
   const orbitRef     = useRef({})
@@ -120,7 +121,7 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
     tryInit()
     return () => {
       try { if (viewerRef.current && !viewerRef.current.isDestroyed()) viewerRef.current.destroy() } catch {}
-      viewerRef.current = null; pointsRef.current = null; labelsRef.current = null; byIdRef.current = new Map()
+      viewerRef.current = null; pointsRef.current = null; pathRef.current = null; labelsRef.current = null; byIdRef.current = new Map()
     }
   }, [])
 
@@ -171,6 +172,22 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
     }
     for (const [id, pt] of byId) if (!seen.has(id)) { pts.remove(pt); byId.delete(id) }
   }, [satellites, selected])
+
+  // Orbit path of the selected satellite: bright ahead, faint behind
+  useEffect(() => {
+    const viewer = viewerRef.current, Cesium = window.Cesium
+    if (!viewer || !Cesium || viewer.isDestroyed()) return
+    if (!pathRef.current) pathRef.current = viewer.scene.primitives.add(new Cesium.PolylineCollection())
+    const lines = pathRef.current
+    lines.removeAll()
+    if (!track || track.length < 2) return
+    const toCart = list => Cesium.Cartesian3.fromDegreesArrayHeights(list.flatMap(p => [p.lon, p.lat, p.alt * 1000]))
+    const cut = track.findIndex(p => !p.past)
+    const past = track.slice(0, Math.max(cut + 1, 0)), ahead = track.slice(Math.max(cut, 0))
+    const mat = (alpha) => Cesium.Material.fromType('Color', { color: Cesium.Color.fromCssColorString(C.live).withAlpha(alpha) })
+    if (past.length > 1) lines.add({ positions: toCart(past), width: 1.5, material: mat(0.25) })
+    if (ahead.length > 1) lines.add({ positions: toCart(ahead), width: 2, material: mat(0.85) })
+  }, [track])
 
   useEffect(() => {
     const viewer = viewerRef.current, Cesium = window.Cesium
