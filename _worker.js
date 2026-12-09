@@ -349,7 +349,7 @@ const OMM_REQUIRED = ["OBJECT_NAME", "NORAD_CAT_ID", "EPOCH", "MEAN_MOTION", "EC
 async function fetchGroup(group) {
   // CSV (OMM) instead of TLE text: CelesTrak no longer publishes TLEs for catalogue numbers 100000+
   const res = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(group)}&FORMAT=csv`, {
-    headers: { "User-Agent": "OrbitOS/1.0 (+https://orbitos-8n5.pages.dev)", "Accept-Encoding": "gzip, br" }
+    headers: { "User-Agent": "OrbitOS/1.0 (+https://orbitos-8n5.pages.dev)" }
   });
   if (!res.ok) throw new Error(`Celestrak HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 140).trim()}`);
   const text = await res.text();

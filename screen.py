@@ -55,6 +55,7 @@ CRITICAL_KM = float(os.environ.get("CRITICAL_KM", "1"))
 MIN_REL_SPEED = float(os.environ.get("MIN_REL_SPEED_KMS", "0.05"))  # below this = formation flying / docked
 MAX_EPOCH_AGE_DAYS = float(os.environ.get("MAX_EPOCH_AGE_DAYS", "30"))
 MAX_RESULTS = int(os.environ.get("MAX_RESULTS", "1000"))
+MIN_OBJECTS = int(os.environ.get("MIN_OBJECTS", "1000"))  # fewer usable objects than this = something is wrong
 CHUNK = int(os.environ.get("CHUNK_STEPS", "180"))
 
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
@@ -112,6 +113,8 @@ def load_catalogue():
 
 def build_satrecs(rows, now):
     sats, meta, seen = [], [], set()
+    build_satrecs.stale = 0
+    build_satrecs.newest = None
     for r in rows:
         if r["norad_id"] in seen:
             continue
@@ -120,7 +123,10 @@ def build_satrecs(rows, now):
         except Exception:
             continue
         epoch = datetime(2000 + s.epochyr if s.epochyr < 57 else 1900 + s.epochyr, 1, 1, tzinfo=timezone.utc) + timedelta(days=s.epochdays - 1)
+        if build_satrecs.newest is None or epoch > build_satrecs.newest:
+            build_satrecs.newest = epoch
         if (now - epoch).days > MAX_EPOCH_AGE_DAYS:
+            build_satrecs.stale += 1
             continue  # stale element set: probably decayed or lost
         seen.add(r["norad_id"])
         sats.append(s)
@@ -334,8 +340,18 @@ def main():
 
     rows = load_catalogue()
     sats, meta = build_satrecs(rows, start)
-    print(f"Loaded {len(rows)} element sets, screening {len(sats)} objects "
-          f"over {HORIZON_HOURS:g} h at {STEP_S:g} s steps (search radius {SEARCH_R:.0f} km)")
+    newest = build_satrecs.newest
+    age_h = max(0.0, (start - newest).total_seconds() / 3600) if newest else None
+    print(f"Loaded {len(rows)} element sets (newest is {age_h:.0f} h old), screening {len(sats)} objects "
+          f"over {HORIZON_HOURS:g} h at {STEP_S:g} s steps (search radius {SEARCH_R:.0f} km)" if newest else
+          f"Loaded {len(rows)} element sets, screening {len(sats)} objects")
+    if build_satrecs.stale:
+        print(f"Skipped {build_satrecs.stale} element sets older than {MAX_EPOCH_AGE_DAYS:g} days")
+    # Refuse to publish results from stale data: fail loudly (GitHub emails you) and keep the last good results
+    if age_h is None or age_h > 48 or len(sats) < MIN_OBJECTS:
+        sys.exit(f"Satellite data looks stale or missing ({len(sats)} usable objects, newest "
+                 f"{'unknown' if age_h is None else f'{age_h:.0f} h'} old). The ingest probably isn't running: "
+                 "check the 'Refresh satellite data' step and the INGEST_URL secret. Previous conjunctions were left in place.")
 
     found = screen(sats, meta, start)
     print(f"Found {len(found)} approaches under {THRESHOLD_KM:g} km in {time.time() - t0:.0f} s")
