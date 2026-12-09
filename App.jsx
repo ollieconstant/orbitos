@@ -110,7 +110,7 @@ const CSS = `
 .oa-watch-on{display:flex;align-items:center;gap:8px;color:${C.live}}
 .oa-watch-on i{width:6px;height:6px;background:${C.live};display:block}
 .oa-th{display:flex;border:1px solid ${C.line2}}
-.oa-th button{height:26px;padding:0 10px;white-space:nowrap;background:transparent;border:0;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10px;letter-spacing:.08em}
+.oa-th button{height:26px;padding:0 10px;white-space:nowrap;text-transform:uppercase;background:transparent;border:0;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10px;letter-spacing:.08em}
 .oa-th button+button{border-left:1px solid ${C.line2}}
 .oa-th button.on{background:${C.fg};color:${C.bg}}
 .oa-note{margin-top:10px;font-size:12.5px;line-height:1.5;color:${C.mut}}
@@ -143,11 +143,30 @@ const CSS = `
 .oa-row .sub{margin-top:3px;font-size:10px}
 .oa-tag{margin-left:auto;flex-shrink:0;color:${C.sig};border:1px solid rgba(255,90,31,.45);padding:2px 6px;font-size:9.5px}
 .oa-more{padding:14px 16px;text-align:center}
-.oa-conj{border-top:1px solid rgba(255,90,31,.35);flex-shrink:0;max-height:34%;overflow-y:auto}
-.oa-conj-hd{display:flex;justify-content:space-between;padding:10px 16px;color:${C.sig};border-bottom:1px solid rgba(255,90,31,.2);background:rgba(255,90,31,.05)}
-.oa-conj-row{padding:10px 16px;border-bottom:1px solid ${C.line}}
-.oa-conj-row .nm{font-size:13px}
-.oa-conj-row .sub{margin-top:3px;font-size:10px}
+/* sidebar tabs */
+.oa-tabs{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid ${C.line};flex-shrink:0}
+.oa-tabs button{height:44px;display:flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;border-bottom:2px solid transparent;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10.5px;letter-spacing:.14em;text-transform:uppercase}
+.oa-tabs button+button{border-left:1px solid ${C.line}}
+.oa-tabs button:hover{color:${C.fg}}
+.oa-tabs button.on{color:${C.fg};border-bottom-color:${C.fg}}
+.oa-tabs .n{color:${C.dim}}
+.oa-tabs .n.hot{color:${C.sig}}
+/* conjunctions tab */
+.oa-cj-bar{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${C.line};flex-shrink:0}
+.oa-cj{padding:12px 16px 13px;border-bottom:1px solid ${C.line};border-left:2px solid transparent}
+.oa-cj.sel{background:${C.bg3};border-left-color:${C.fg}}
+.oa-cj.crit{border-left-color:${C.sig}}
+.oa-cj-top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}
+.oa-cj-d{font-size:19px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.oa-cj-d.crit{color:${C.sig}}
+.oa-cj-names{font-size:13.5px;line-height:1.45}
+.oa-cj-names button{background:none;border:0;padding:0;color:${C.fg};font:inherit;cursor:pointer;text-align:left}
+.oa-cj-names button:hover{text-decoration:underline;text-underline-offset:3px}
+.oa-cj-names button:disabled{color:${C.mut};cursor:default;text-decoration:none}
+.oa-cj-names .x{color:${C.dim};margin:0 6px}
+.oa-cj-sub{margin-top:5px;font-size:10px}
+.oa-empty{padding:28px 16px;font-size:14px;line-height:1.6;color:${C.mut}}
+.oa-empty .oa-btn{margin-top:16px;width:100%;justify-content:center}
 .oa-scrim{display:none}
 .oa-credit{position:absolute;left:14px;z-index:5;font-size:9.5px;color:${C.dim};opacity:.8}
 .oa-credit:hover{color:${C.mut}}
@@ -179,6 +198,8 @@ export default function App() {
   const [risks,      setRisks]      = useState([])
   const [screened,   setScreened]   = useState(false)
   const [conjCount,  setConjCount]  = useState(0)
+  const [authProblem, setAuthProblem] = useState(null)
+  const [sideTab,    setSideTab]    = useState('cat')
   const [loading,    setLoading]    = useState(true)
   const [loadMsg,    setLoadMsg]    = useState('Connecting to catalogue')
   const [showAuth,   setShowAuth]   = useState(false)
@@ -227,6 +248,7 @@ export default function App() {
       .then(j => {
         if (!alive) return
         setConjCount(j.signedIn === false ? (j.count || 0) : (j.conjunctions || []).length)
+        setAuthProblem(token && j.signedIn === false ? (j.authError || 'unknown') : null)
         setRisks((j.conjunctions || []).map(c => ({
           id1: c.sat1_norad_id, id2: c.sat2_norad_id, sat1: c.sat1_name, sat2: c.sat2_name,
           distanceKm: Number(c.distance_km).toFixed(2), severity: c.severity, tca: c.tca_estimate,
@@ -287,8 +309,8 @@ export default function App() {
         <div className="oa-right">
           <div className="oa-stat oa-mono"><span className="oa-live" /><b>{sats.length.toLocaleString()}</b> objects</div>
           {conjCount > 0 && (
-            <div className="oa-risk oa-mono" style={user ? undefined : { cursor: 'pointer' }} onClick={user ? undefined : () => setShowAuth(true)}
-              title={user ? undefined : 'Sign in to see them'}><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
+            <div className="oa-risk oa-mono" style={{ cursor: 'pointer' }} onClick={() => { setSideTab('conj'); setListOpen(true) }}
+              title="Show conjunctions"><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
           )}
           {!isPro && <span className="oa-sponsor"><StatusBarAd /></span>}
           <button className={'oa-btn ' + (user ? 'user' : 'sec hide-sm')} onClick={() => setShowAuth(true)}>
@@ -301,7 +323,7 @@ export default function App() {
       {/* Body */}
       <div className="oa-body">
         {listOpen && <div className="oa-scrim" onClick={() => setListOpen(false)} />}
-        <Sidebar satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
+        <Sidebar tab={sideTab} onTab={setSideTab} authProblem={authProblem} screened={screened} satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
 
         <main className="oa-view">
           {loading ? (

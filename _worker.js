@@ -674,17 +674,23 @@ async function onRequestGet5({ request, env }) {
   const filter = `is_active=eq.true&distance_km=lte.${maxKm}&tca_estimate=gte.${encodeURIComponent(new Date(Date.now() - 15 * 6e4).toISOString())}`;
   try {
     // Is the caller signed in? Check their Supabase session token.
-    let signedIn = false;
+    let signedIn = false, authStatus = null;
     const auth = request.headers.get("Authorization") || "";
     if (auth.startsWith("Bearer ") && auth.length > 20) {
-      const who = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: env.SUPABASE_SERVICE_KEY, Authorization: auth } });
-      if (who.ok) signedIn = !!(await who.json())?.id;
+      // Ask Supabase Auth who this token belongs to. Try the public (anon/publishable) key first,
+      // which is what Auth expects alongside a user token, then the secret key as a fallback.
+      const keys = [env.VITE_SUPABASE_ANON_KEY, env.SUPABASE_ANON_KEY, env.SUPABASE_SERVICE_KEY].filter(Boolean);
+      for (const key of keys) {
+        const who = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers: { apikey: key, Authorization: auth } });
+        authStatus = who.status;
+        if (who.ok) { signedIn = !!(await who.json())?.id; if (signedIn) break; }
+      }
     }
     if (!signedIn) {
       const res = await fetch(`${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id&limit=1`, { headers: { ...svc, Prefer: "count=exact" } });
       if (!res.ok) throw new Error(`Supabase ${res.status}`);
       const count = parseInt((res.headers.get("Content-Range") || "").split("/")[1], 10) || 0;
-      return new Response(JSON.stringify({ signedIn: false, count, conjunctions: [] }), { headers });
+      return new Response(JSON.stringify({ signedIn: false, count, conjunctions: [], ...(authStatus ? { authError: authStatus } : {}) }), { headers });
     }
     const q = `${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id,sat1_name,sat2_norad_id,sat2_name,distance_km,severity,tca_estimate,detected_at&order=distance_km.asc&limit=${limit}`;
     const res = await fetch(q, { headers: svc });
