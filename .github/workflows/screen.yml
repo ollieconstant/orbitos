@@ -2,22 +2,31 @@ name: Conjunction screening
 
 on:
   schedule:
-    - cron: '40 */6 * * *'
+    - cron: '40 */6 * * *'   # every 6 hours
   workflow_dispatch:
 
 jobs:
   screen:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install dependencies
         run: pip install "sgp4>=2.23" numpy scipy
+      - name: Refresh satellite data
+        continue-on-error: true   # if CelesTrak is busy, screen the last good data
+        run: python ingest.py
       - name: Screen for conjunctions
         run: python screen.py
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_FROM: ${{ secrets.ALERT_FROM }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
