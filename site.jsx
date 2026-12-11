@@ -237,7 +237,7 @@ export function SiteFooter() {
           </div>
           <div className="ox-mark" aria-hidden="true">ORBITOS</div>
           <div className="ox-foot-bot ox-mono">
-            <span>© {new Date().getFullYear()} OrbitOS Ltd</span>
+            <span>© {new Date().getFullYear()} OrbitOS</span>
             <span>Orbital data: <a href="https://celestrak.org" target="_blank" rel="noopener" style={{ color: "var(--mut)" }}>CelesTrak</a></span>
           </div>
         </div>

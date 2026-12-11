@@ -8,31 +8,31 @@ const PLANS = [
   {
     tier: '01', name: 'Free', price: { monthly: 0, annual: 0 },
     desc: 'For researchers, students and CubeSat teams exploring orbital data.',
-    features: ['100 API requests / hour', 'Live satellite tracking', 'Full 15,000+ active-satellite catalogue', '3D & 2D operating picture', 'Basic conjunction alerts', 'Community support'],
-    missing: ['Email & push alerts', 'Webhook notifications', 'Orbit path prediction', 'API key & dashboard', 'SLA guarantee'],
+    features: ['Live tracking of 15,000+ active satellites', '3D globe and 2D map with orbit paths', 'Conjunctions predicted for the next 24 hours', 'Email alerts for up to 3 watched satellites', 'Data refreshed every 6 hours'],
+    soon: [],
     cta: 'Start for free', href: '/app',
   },
   {
     tier: '02', name: 'Pro', price: { monthly: 299, annual: 249 }, popular: true,
-    desc: 'For satellite operators who need reliable conjunction data.',
-    features: ['10,000 API requests / hour', 'Live satellite tracking', 'Full 15,000+ active-satellite catalogue', '3D & 2D operating picture', 'Real-time conjunction alerts', 'Email & push notifications', 'Webhook delivery', '7-day orbit prediction', 'API key & usage dashboard', 'Priority support (24 h)', 'Custom alert thresholds'],
-    missing: ['SLA guarantee'],
+    desc: 'For satellite operators who need to keep watch on a fleet.',
+    features: ['Everything in Free', 'Watch up to 25 satellites', 'Email alerts for each, at 1, 2 or 5 km', '14-day free trial', 'Manage or cancel any time'],
+    soon: ['Webhook alerts', '7-day look-ahead', 'API keys and usage dashboard'],
     cta: 'Start Pro trial', href: '/app',
   },
   {
     tier: '03', name: 'Enterprise', price: { monthly: null, annual: null },
-    desc: 'For agencies, launch providers and governments.',
-    features: ['Unlimited API requests', 'Full 15,000+ active-satellite catalogue', 'Real-time conjunction alerts', 'Email, push & webhook alerts', '30-day orbit prediction', 'Dedicated API infrastructure', 'White-label licensing', 'Custom integrations', '99.9% uptime SLA', 'Dedicated account manager'],
-    missing: [],
+    desc: 'For agencies, launch providers and larger fleets.',
+    features: ['Everything in Pro', 'Custom watch limits and alert distances', 'Early access to the OrbitOS API', 'Help connecting OrbitOS to your systems', 'Terms agreed per contract'],
+    soon: [],
     cta: 'Request a briefing', href: 'mailto:hello@orbitos.space?subject=OrbitOS%20Enterprise',
   },
 ]
 
 const FAQS = [
-  { q: 'Can I cancel at any time?', a: 'Yes. Click Pro · Manage in the tracker (or Manage your plan here) to open the billing portal, where you can cancel in a couple of clicks. You keep Pro until the end of the period you’ve paid for.' },
-  { q: 'How accurate is the conjunction data?', a: 'OrbitOS propagates every object with SGP4, the standard model behind public satellite catalogues. Position accuracy is typically within 1–10 km for LEO objects, with element sets refreshed every 6 hours.' },
-  { q: 'Do you offer student or academic discounts?', a: 'Yes — universities and research institutions get 50% off Pro. Email us from your institutional address.' },
-  { q: 'Can I integrate OrbitOS into my ground station software?', a: 'Yes. Pro and Enterprise include full REST API access, with webhooks for real-time conjunction alerts.' },
+  { q: 'Can I cancel at any time?', a: 'Yes. Click Pro · Manage in the tracker (or Manage your plan on this page) to open the billing portal, where you can cancel in a couple of clicks. You keep Pro until the end of the period you’ve paid for.' },
+  { q: 'How accurate is the conjunction data?', a: 'OrbitOS propagates every active satellite with SGP4, the standard model for public satellite catalogues, using element sets from CelesTrak refreshed every 6 hours. Positions are typically good to about 1 km in low orbit, and can be worse for satellites that have recently manoeuvred. Treat alerts as a prompt to look closer, not as a collision probability.' },
+  { q: 'Do you offer student or academic discounts?', a: 'The free plan covers most research and CubeSat use. If you need more than it offers, email hello@orbitos.space and tell us about your project.' },
+  { q: 'Can I connect OrbitOS to my own software?', a: 'An API is in early access. Email hello@orbitos.space with what you’d like to pull in, and we’ll set you up.' },
 ]
 
 const PCSS = `
@@ -147,7 +147,7 @@ export default function Pricing() {
               <button className={annual ? 'on' : undefined} onClick={() => setAnnual(true)} aria-pressed={annual}>Annual <em>−17%</em></button>
             </div>
           </div>
-          <p className="ox-lede ox-r ox-d2" style={{ marginTop: 36, marginBottom: 0 }}>Start free. Upgrade when your fleet needs alerts, an API and guarantees.</p>
+          <p className="ox-lede ox-r ox-d2" style={{ marginTop: 36, marginBottom: 0 }}>Start free. Upgrade when you need to watch more of your fleet.</p>
         </div>
       </header>
 
@@ -181,7 +181,8 @@ export default function Pricing() {
                   )}
                   <ul className="op-feats">
                     {p.features.map(f => <li key={f}><span>+</span>{f}</li>)}
-                    {p.missing.map(f => <li key={f} className="no"><span>—</span>{f}</li>)}
+                    {p.soon.length > 0 && <li className="no" style={{ marginTop: 10 }}><span /><em className="ox-mono" style={{ fontStyle: "normal", fontSize: 10 }}>Coming soon</em></li>}
+                    {p.soon.map(f => <li key={f} className="no"><span>·</span>{f}</li>)}
                   </ul>
                 </article>
               )
@@ -189,7 +190,7 @@ export default function Pricing() {
           </div>
 
           <div className="op-band">
-            {[['Active satellites tracked', '15,000+'], ['Look-ahead window', '24 h'], ['Default alert threshold', '< 5 km'], ['Enterprise uptime SLA', '99.9%']].map(([l, v], i) => (
+            {[['Active satellites tracked', '15,000+'], ['Look-ahead window', '24 h'], ['Default alert threshold', '< 5 km'], ['Data refresh', '6 h']].map(([l, v], i) => (
               <div key={l} className={'ox-r ox-d' + i}><div className="ox-mono ox-dim">{l}</div><div className="v">{v}</div></div>
             ))}
           </div>

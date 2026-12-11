@@ -3,7 +3,7 @@ export const C = {
   bg: '#050607', bg2: '#0a0b0d', bg3: '#101215',
   line: 'rgba(255,255,255,0.08)', line2: 'rgba(255,255,255,0.16)',
   fg: '#ededea', mut: '#9a9ea5', dim: '#5d6168',
-  live: '#7dd3fc', sig: '#ff5a1f',
+  live: '#7dd3fc', sig: '#ff5a1f', watch: '#4ade80', // watch = satellites the user is tracking
 }
 
 export const SANS = "'Inter Tight','Inter',system-ui,-apple-system,sans-serif"

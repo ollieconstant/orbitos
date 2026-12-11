@@ -640,7 +640,7 @@ async function onRequestPost4({ request, env }) {
         await sendEmail(env, {
           to: obj.customer_details?.email || obj.customer_email,
           subject: "Welcome to OrbitOS Pro",
-          html: emailHtml("Welcome to Pro", status === "trialing" ? "Your 14-day free trial has started. You can watch up to 25 satellites, and ads are gone." : "You can now watch up to 25 satellites, and ads are gone.", "OPEN ORBITOS", `${appUrl}/app`)
+          html: emailHtml("Welcome to Pro", status === "trialing" ? "Your 14-day free trial has started. You can now watch up to 25 satellites, each with email alerts for close approaches." : "You can now watch up to 25 satellites, each with email alerts for close approaches.", "OPEN ORBITOS", `${appUrl}/app`)
         });
         break;
       }

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { SidebarAd, UpgradePrompt } from './AdBanner.jsx'
+import UpgradePrompt from './UpgradePrompt.jsx'
 import { CAT, catOf } from './theme.js'
 
 const LIMIT = 150
@@ -85,13 +85,13 @@ export default function Sidebar({
               const alt = sat.position?.alt
               return (
                 <div key={sat.id} className={'oa-row' + (isSel ? ' sel' : isRisk ? ' risk' : '')} onClick={() => onSelect(isSel ? null : sat)}>
-                  <i style={{ background: isRisk ? '#ff5a1f' : catOf(sat.cat).color }} />
+                  <i style={{ background: watchedIds.has(sat.id) ? '#4ade80' : isRisk ? '#ff5a1f' : catOf(sat.cat).color }} />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div className="nm">{sat.name}</div>
                     <div className="sub oa-mono oa-dim">{sat.id} · {alt != null ? Math.round(alt).toLocaleString() + ' km' : '—'}</div>
                   </div>
                   {isRisk && <span className="oa-tag oa-mono">Risk</span>}
-                  {!isRisk && watchedIds.has(sat.id) && <span className="oa-tag oa-mono" style={{ color: '#7dd3fc', borderColor: 'rgba(125,211,252,.4)' }}>Watching</span>}
+                  {!isRisk && watchedIds.has(sat.id) && <span className="oa-tag oa-mono" style={{ color: '#4ade80', borderColor: 'rgba(74,222,128,.4)' }}>Watching</span>}
                 </div>
               )
             })}
@@ -150,8 +150,7 @@ export default function Sidebar({
         </>
       )}
 
-      {!isPro && <SidebarAd />}
-      {!isPro && <UpgradePrompt onUpgrade={() => { window.location.href = '/pricing' }} />}
+      {!isPro && <UpgradePrompt />}
     </aside>
   )
 }

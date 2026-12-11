@@ -147,8 +147,9 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
       seen.add(sat.id)
       const isSel = selected?.id === sat.id
       const position = Cesium.Cartesian3.fromDegrees(p.lon, p.lat, p.alt * 1000)
-      const color = colorOf(sat.risk ? C.sig : isSel ? '#ffffff' : catOf(sat.cat).color)
-      const size = isSel ? 11 : sat.risk ? 8 : sat.cat === 'stations' ? 8 : 3.5
+      // Selected = white, watched = green (orange ring if it also has a conjunction), conjunction = orange
+      const color = colorOf(isSel ? '#ffffff' : sat.watched ? C.watch : sat.risk ? C.sig : catOf(sat.cat).color)
+      const size = isSel ? 11 : sat.watched ? 9 : sat.risk ? 8 : sat.cat === 'stations' ? 8 : 3.5
       let pt = byId.get(sat.id)
       if (!pt) {
         pt = pts.add({ position, color, pixelSize: size, outlineColor: outline, outlineWidth: 1, scaleByDistance: near })
@@ -156,8 +157,8 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
       } else {
         pt.position = position; pt.color = color; pt.pixelSize = size
       }
-      pt.outlineColor = isSel ? selOutline : outline
-      pt.outlineWidth = isSel ? 3 : 1
+      pt.outlineColor = isSel ? selOutline : sat.watched && sat.risk ? colorOf(C.sig) : outline
+      pt.outlineWidth = isSel ? 3 : sat.watched && sat.risk ? 2.5 : 1
       pt.id = sat // used for picking
 
       if (isSel || sat.cat === 'stations') { // conjunction objects stay as orange dots, unlabelled

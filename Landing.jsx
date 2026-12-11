@@ -222,18 +222,18 @@ const Glyph = {
 
 const CAPS = [
   { k: 'globe', tag: 'Tracking', t: 'A live operating picture of orbit', d: 'Every active satellite in Earth orbit, propagated and rendered in real time. Select any object to see its orbit and state.' },
-  { k: 'conj', tag: 'Screening', t: 'Collision risk, before it becomes a headline', d: 'Every pair of satellites is screened for close approaches over the next 24 hours, four times a day. Anything that crosses your threshold is flagged and escalated.' },
+  { k: 'conj', tag: 'Screening', t: 'Collision risk, before it becomes a headline', d: 'Every pair of satellites is screened for close approaches over the next 24 hours, four times a day. Anything within 5 km is listed with its distance and time.' },
   { k: 'prop', tag: 'Propagation', t: 'SGP4 at the core', d: 'The standard model behind public space-surveillance catalogues, running against fresh element sets for every object.' },
-  { k: 'alert', tag: 'Alerting', t: 'Warnings that reach the right people', d: 'Email, push and webhook delivery, so a warning lands in the systems your team already watches.' },
-  { k: 'data', tag: 'Catalogue', t: 'Our own orbital database', d: 'Element sets ingested every six hours from public space-surveillance sources into the OrbitOS catalogue.' },
-  { k: 'api', tag: 'Interface', t: 'Built to integrate', d: 'A keyed REST API with clear rate limits. Pull orbital data straight into mission software and ground systems.' },
+  { k: 'alert', tag: 'Alerting', t: 'Warnings that reach you', d: 'Watch the satellites you care about and get an email when anything is predicted to pass within your chosen distance.' },
+  { k: 'data', tag: 'Catalogue', t: 'Our own orbital database', d: 'Element sets from CelesTrak, refreshed every six hours into the OrbitOS catalogue, including newly catalogued objects.' },
+  { k: 'api', tag: 'Interface', t: 'Built to integrate', d: 'A REST API for pulling orbital data into mission software and ground systems. Now in early access.' },
 ]
 
 const STAGES = [
   { n: '01', t: 'Ingest', d: 'Fresh element sets pulled into the OrbitOS catalogue.', s: 'Every 6 h' },
-  { n: '02', t: 'Propagate', d: 'SGP4 computes a current state vector for every object.', s: 'Continuous' },
+  { n: '02', t: 'Propagate', d: 'SGP4 computes a state vector for every object, every 10 seconds of the day ahead.', s: '24 h ahead' },
   { n: '03', t: 'Screen', d: 'Every pair checked for close approaches over the next 24 hours.', s: 'Every 6 h' },
-  { n: '04', t: 'Alert', d: 'Warnings delivered by email, push or webhook.', s: 'Seconds' },
+  { n: '04', t: 'Alert', d: 'Email alerts for the satellites you watch, sent after each run.', s: 'Every 6 h' },
 ]
 
 const OPS = [
@@ -339,11 +339,11 @@ export default function Landing() {
           <div>
             <h2 className="ox-h2 ox-r ox-d1" style={{ fontSize: 'clamp(34px,4vw,60px)' }}>Put the picture inside your <em>ground segment.</em></h2>
             <ul className="ox-list ox-r ox-d2">
-              <li><span>Authentication</span><span>BEARER · ORB_ KEYS</span></li>
+              <li><span>Status</span><span>EARLY ACCESS</span></li>
+              <li><span>Authentication</span><span>BEARER · API KEY</span></li>
               <li><span>Format</span><span>JSON · TLE</span></li>
-              <li><span>Free plan</span><span>100 REQ / HOUR</span></li>
-              <li><span>Pro plan</span><span>10,000 REQ / HOUR</span></li>
             </ul>
+            <a href="mailto:hello@orbitos.space?subject=OrbitOS%20API%20access" className="ox-btn sec ox-r ox-d3" style={{ marginTop: 28 }}>Request API access</a>
           </div>
           <div className="ox-term ox-r ox-d2">
             <div className="ox-term-hd ox-mono ox-dim"><span>GET /api/v1/satellites</span><span style={{ color: 'var(--live)' }}>200 OK</span></div>

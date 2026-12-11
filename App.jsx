@@ -3,8 +3,6 @@ import Globe from './Globe.jsx'
 import MapView2D from './MapView2D.jsx'
 import Sidebar from './Sidebar.jsx'
 import AuthModal from './AuthModal.jsx'
-import CookieBanner, { useCookieConsent } from './CookieBanner.jsx'
-import { StatusBarAd, LoadingSponsor } from './AdBanner.jsx'
 import { fetchAllTLEs } from './tleService.js'
 import { useAuth } from './useAuth.js'
 import { supabase } from './supabaseClient.js'
@@ -123,8 +121,8 @@ const CSS = `
 .oa-watch{padding:14px 16px 16px;border-top:1px solid ${C.line}}
 .oa-watch .oa-btn{margin:0;width:100%}
 .oa-watch-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.oa-watch-on{display:flex;align-items:center;gap:8px;color:${C.live}}
-.oa-watch-on i{width:6px;height:6px;background:${C.live};display:block}
+.oa-watch-on{display:flex;align-items:center;gap:8px;color:${C.watch}}
+.oa-watch-on i{width:6px;height:6px;background:${C.watch};display:block}
 .oa-th{display:flex;border:1px solid ${C.line2}}
 .oa-th button{height:26px;padding:0 10px;white-space:nowrap;text-transform:uppercase;background:transparent;border:0;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10px;letter-spacing:.08em}
 .oa-th button+button{border-left:1px solid ${C.line2}}
@@ -188,7 +186,7 @@ const CSS = `
 .oa-credit:hover{color:${C.mut}}
 
 @media (max-width:900px){
-  .oa-stat.hide-md,.oa-sponsor{display:none}
+  .oa-stat.hide-md{display:none}
 }
 @media (max-width:760px){
   .oa-top{gap:10px;padding:0 10px 0 12px}
@@ -229,7 +227,6 @@ export default function App() {
     return () => { alive = false }
   }, [user])
   const manageBilling = () => openBillingPortal().catch(e => setPlanNote(e.message))
-  const { consent, accept, decline, hasChosen } = useCookieConsent()
   const [view,       setView]       = useState('3d')
   const [satellites, setSatellites] = useState([])
   const [positions,  setPositions]  = useState({})
@@ -320,8 +317,9 @@ export default function App() {
     cat:      CAT[s.cat] ? s.cat : 'unknown',
     position: positions[s.id] || null,
     risk:     riskIds.has(s.id),
+    watched:  watchedIds.has(s.id),
     color:    catOf(s.cat).color,
-  })), [satellites, positions, riskIds])
+  })), [satellites, positions, riskIds, watchedIds])
 
   const shown = useMemo(() => hidden.size ? sats.filter(s => !hidden.has(s.cat)) : sats, [sats, hidden])
 
@@ -363,7 +361,6 @@ export default function App() {
             <div className="oa-risk oa-mono" style={{ cursor: 'pointer' }} onClick={() => { setSideTab('conj'); setListOpen(true) }}
               title="Show conjunctions"><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
           )}
-          {!isPro && <span className="oa-sponsor"><StatusBarAd /></span>}
           <button className={'oa-btn ' + (user ? 'user' : 'sec hide-sm')} onClick={() => setShowAuth(true)}>
             {user ? user.email.split('@')[0] : 'Sign in'}
           </button>
@@ -384,12 +381,11 @@ export default function App() {
               <Logo size={44} />
                             <div className="oa-bar" />
               <div className="oa-mono oa-dim">{loadMsg}</div>
-              {!isPro && <LoadingSponsor />}
             </div>
           ) : view === '3d' ? (
             <Globe satellites={shown} selected={sel} onSelectSat={pick} track={track} />
           ) : (
-            <MapView2D satellites={shown} selected={sel} onSelect={pick} isPro={isPro} track={track} />
+            <MapView2D satellites={shown} selected={sel} onSelect={pick} track={track} />
           )}
 
 
@@ -479,7 +475,7 @@ export default function App() {
             </section>
           )}
           <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
-            style={{ bottom: view === '2d' && !isPro ? 40 : 12 }}>Data: CelesTrak</a>
+            style={{ bottom: 12 }}>Data: CelesTrak</a>
         </main>
       </div>
 
@@ -489,7 +485,6 @@ export default function App() {
         </div>
       )}
       {showAuth && <AuthModal user={user} onClose={() => setShowAuth(false)} />}
-      {!hasChosen && <CookieBanner onAccept={accept} onDecline={decline} />}
     </div>
   )
 }

@@ -8,7 +8,7 @@ const R = { x: 0, y: 0, w: 1, h: 1 }
 const lx = lon => R.x + ((lon + 180) / 360) * R.w
 const ly = lat => R.y + ((90 - lat) / 180) * R.h
 
-export default function MapView2D({ satellites = [], selected, onSelect, isPro = false, track = null }) {
+export default function MapView2D({ satellites = [], selected, onSelect, track = null }) {
   const canvasRef = useRef(null)
   const stateRef  = useRef({ hovered: null })
   const animRef   = useRef(null)
@@ -70,7 +70,7 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
       canvas.width = W * dpr; canvas.height = H * dpr
       canvas.style.width = W + 'px'; canvas.style.height = H + 'px'
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      const bottom = isPro ? 0 : 28
+      const bottom = 0
       const avail = H - bottom
       if (W / avail > 2) { R.h = avail; R.w = avail * 2 } else { R.w = W; R.h = W / 2 }
       R.x = (W - R.w) / 2; R.y = Math.max(0, (avail - R.h) / 2)
@@ -117,8 +117,8 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
         const sx = lx(p.lon), sy = ly(p.lat)
         sat._mapX = sx; sat._mapY = sy
         const isSel = sel?.id === sat.id, isHov = hov === sat.id, isStn = sat.cat === 'stations'
-        const col = sat.risk ? C.sig : catOf(sat.cat).color
-        const s = isStn || sat.risk ? 4 : 2
+        const col = sat.watched ? C.watch : sat.risk ? C.sig : catOf(sat.cat).color
+        const s = sat.watched ? 5 : isStn || sat.risk ? 4 : 2
         ctx.fillStyle = col
         ctx.fillRect(sx - s / 2, sy - s / 2, s, s)
         if (isSel) selPt = { sx, sy, sat }
@@ -140,14 +140,6 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
         ctx.fillStyle = '#fff'; ctx.fillRect(selPt.sx - 2.5, selPt.sy - 2.5, 5, 5)
         bracket(selPt.sx, selPt.sy, 11, C.live)
         label(selPt.sx, selPt.sy, `${selPt.sat.name.toUpperCase()} · ${Math.round(selPt.sat.position.alt).toLocaleString()} KM`, C.live)
-      }
-
-      // Ad bar (free tier)
-      if (!isPro) {
-        ctx.fillStyle = 'rgba(5,6,7,0.92)'; ctx.fillRect(0, H - 28, W, 28)
-        ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(0, H - 27.5); ctx.lineTo(W, H - 27.5); ctx.stroke()
-        ctx.font = `9.5px ${MONO}`; ctx.fillStyle = C.dim; ctx.textAlign = 'center'
-        ctx.fillText('ADVERTISEMENT · UPGRADE TO PRO TO REMOVE ADS', W / 2, H - 14)
       }
 
       animRef.current = requestAnimationFrame(frame)
@@ -179,7 +171,7 @@ export default function MapView2D({ satellites = [], selected, onSelect, isPro =
       canvas.removeEventListener('mousemove', onMove)
       canvas.removeEventListener('click', onClick)
     }
-  }, [onSelect, isPro])
+  }, [onSelect])
 
   return <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%', cursor: 'crosshair' }} />
 }
