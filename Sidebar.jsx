@@ -55,7 +55,7 @@ export default function Sidebar({
           Conjunctions <span className={'n' + (shownCount ? ' hot' : '')}>{shownCount}</span>
         </button>
         <button role="tab" aria-selected={tab === 'mine'} className={tab === 'mine' ? 'on' : undefined} onClick={() => onTab?.('mine')}>
-          Mine <span className="n" style={mineCount ? { color: '#4ade80' } : undefined}>{mineCount}</span>
+          Tracked <span className="n" style={mineCount ? { color: '#4ade80' } : undefined}>{mineCount}</span>
         </button>
       </div>
 

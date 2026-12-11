@@ -4,7 +4,7 @@ import { validateStation } from './stations.js'
 import { whenUTC, untilText, durText } from './timefmt.js'
 import { compass } from './passes.js'
 
-// "Mine" tab: the user's ground station and every satellite they watch
+// "Tracked" tab: the user's ground station and every satellite they watch
 export default function MySatellites({
   user, onSignIn, watched = [], byId, risks = [], passesBySat = {}, passesLoading = false,
   station, onSaveStation, onRemoveStation, onOpenPlanner, onSelect, selectedId,

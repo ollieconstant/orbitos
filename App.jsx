@@ -521,7 +521,7 @@ export default function App() {
               <ul className="oa-help-list">
                 <li><b>Click</b> any satellite to see where it is and its path.</li>
                 <li><b>Watch</b> a satellite to get an email when something is predicted to pass close to it.</li>
-                <li><b>Mine</b> (left) lists your satellites. Add a ground station there to plan passes.</li>
+                <li><b>Tracked</b> (left) lists your satellites. Add a ground station there to plan passes.</li>
                 <li>Data refreshes every 6 hours. All times are UTC.</li>
               </ul>
             </section>
