@@ -5,7 +5,7 @@ import { CAT, catOf } from './theme.js'
 const LIMIT = 150
 
 export default function Sidebar({
-  tab = 'cat', onTab, authProblem = null, screened = false,
+  tab = 'cat', onTab, mine = null, mineCount = 0, authProblem = null, screened = false,
   conjCount = 0, signedIn = false, onSignIn, satellites = [], risks = [], watchedIds = new Set(),
   fmtTca = x => x, selected, onSelect, isPro = false, hidden = new Set(), onToggleCat, open = false,
 }) {
@@ -54,14 +54,17 @@ export default function Sidebar({
         <button role="tab" aria-selected={tab === 'conj'} className={tab === 'conj' ? 'on' : undefined} onClick={() => onTab?.('conj')}>
           Conjunctions <span className={'n' + (shownCount ? ' hot' : '')}>{shownCount}</span>
         </button>
+        <button role="tab" aria-selected={tab === 'mine'} className={tab === 'mine' ? 'on' : undefined} onClick={() => onTab?.('mine')}>
+          Mine <span className="n" style={mineCount ? { color: '#4ade80' } : undefined}>{mineCount}</span>
+        </button>
       </div>
 
-      {tab === 'cat' ? (
+      {tab === 'mine' ? mine : tab === 'cat' ? (
         <>
           <div className="oa-side-hd">
             <div className="oa-search" style={{ marginTop: 0 }}>
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="7" cy="7" r="5" /><path d="m11 11 4 4" /></svg>
-              <input placeholder="NAME OR NORAD ID" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search satellites" />
+              <input placeholder="SEARCH NAME OR NORAD ID" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search satellites" />
             </div>
             <div className="oa-mono oa-dim" style={{ marginTop: 8, fontSize: 10 }}>
               {filtered.length.toLocaleString()} of {satellites.length.toLocaleString()} shown

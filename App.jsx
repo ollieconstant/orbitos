@@ -8,20 +8,30 @@ import { useAuth } from './useAuth.js'
 import { supabase } from './supabaseClient.js'
 import { loadWatchlist, watch, unwatch, setThreshold, watchLimit, THRESHOLDS } from './watchlist.js'
 import { loadPlan, openBillingPortal } from './payments.js'
+import { findPasses, compass } from './passes.js'
+import { loadStation, saveStation, deleteStation } from './stations.js'
+import { whenUTC, untilText, durText } from './timefmt.js'
+import MySatellites from './MySatellites.jsx'
+import PassPlanner from './PassPlanner.jsx'
 import { Logo } from './site.jsx'
 import { C, SANS, MONO, CAT, catOf } from './theme.js'
 
 // Parsing a TLE is the slow part, so do it once per satellite and reuse it
 const SATRECS = new Map()
+function getSatrec(sat) {
+  if (!window.satellite || !sat?.tle1 || !sat?.tle2) return null
+  let satrec = SATRECS.get(sat.id)
+  if (!satrec || satrec._tle !== sat.tle1) {
+    satrec = window.satellite.twoline2satrec(sat.tle1, sat.tle2)
+    satrec._tle = sat.tle1
+    SATRECS.set(sat.id, satrec)
+  }
+  return satrec
+}
 function propagate(sat, now) {
   try {
-    if (!window.satellite || !sat.tle1 || !sat.tle2) return null
-    let satrec = SATRECS.get(sat.id)
-    if (!satrec || satrec._tle !== sat.tle1) {
-      satrec = window.satellite.twoline2satrec(sat.tle1, sat.tle2)
-      satrec._tle = sat.tle1
-      SATRECS.set(sat.id, satrec)
-    }
+    const satrec = getSatrec(sat)
+    if (!satrec) return null
     const date   = new Date(now)
     const pv     = window.satellite.propagate(satrec, date)
     if (!pv || !pv.position) return null
@@ -157,13 +167,56 @@ const CSS = `
 .oa-row .sub{margin-top:3px;font-size:10px}
 .oa-tag{margin-left:auto;flex-shrink:0;color:${C.sig};border:1px solid rgba(255,90,31,.45);padding:2px 6px;font-size:9.5px}
 .oa-more{padding:14px 16px;text-align:center}
+/* help, tip */
+.oa-help{width:32px;padding:0;justify-content:center;font-size:13px}
+.oa-help-pop{position:absolute;top:16px;left:16px;width:340px;max-width:calc(100% - 32px);background:rgba(10,11,13,.96);border:1px solid ${C.line2};z-index:12}
+.oa-key{display:flex;align-items:center;gap:10px;font-size:13.5px;color:${C.mut};margin-bottom:9px}
+.oa-key i{width:8px;height:8px;display:block;flex-shrink:0}
+.oa-help-list{margin:0;padding:6px 16px 16px 32px;font-size:13.5px;line-height:1.55;color:${C.mut}}
+.oa-help-list li{margin:6px 0}.oa-help-list b{color:${C.fg};font-weight:500}
+.oa-tip{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);display:flex;gap:14px;align-items:flex-start;max-width:min(560px,calc(100% - 32px));padding:12px 14px 12px 16px;background:rgba(10,11,13,.96);border:1px solid ${C.line2};font-size:13.5px;line-height:1.5;color:${C.mut};z-index:9}
+.oa-tip b{color:${C.fg};font-weight:500}
+/* my satellites */
+.oa-link{background:none;border:0;padding:0;color:${C.fg};cursor:pointer;font-size:10px;text-decoration:underline;text-underline-offset:3px;text-align:left}
+.oa-link:disabled{color:${C.dim};cursor:default}
+.oa-gs{padding:14px 16px 16px;border-bottom:1px solid ${C.line}}
+.oa-gs-hd{display:flex;justify-content:space-between;align-items:center}
+.oa-gs-name{font-size:16px;margin-top:10px}
+.oa-form{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.oa-form label{display:flex;flex-direction:column;gap:5px}
+.oa-form label span{font-family:${MONO};font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:${C.dim}}
+.oa-form input{height:34px;background:${C.bg2};border:1px solid ${C.line2};color:${C.fg};padding:0 10px;font-family:${SANS};font-size:14px;outline:none;border-radius:0;width:100%}
+.oa-form input:focus{border-color:${C.fg}}
+.oa-form-2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.oa-my{padding:13px 16px 14px;border-bottom:1px solid ${C.line};border-left:2px solid ${C.watch}}
+.oa-my.sel{background:${C.bg3}}
+.oa-my-top{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.oa-my-name{background:none;border:0;padding:0;color:${C.fg};font:inherit;font-size:15px;cursor:pointer;text-align:left}
+.oa-my-name:hover{text-decoration:underline;text-underline-offset:3px}
+.oa-my-row{display:grid;grid-template-columns:88px 1fr;gap:8px;margin-top:9px;font-size:12.5px;line-height:1.45;color:${C.mut}}
+.oa-my-row>.oa-mono{font-size:9.5px;padding-top:2px}
+.oa-live-t{color:${C.live};font-weight:500}
+/* pass planner */
+.oa-planner-wrap{position:absolute;top:16px;left:16px;bottom:16px;z-index:11;display:flex;pointer-events:none}
+.oa-planner{pointer-events:auto;display:flex;flex-direction:column;width:100%;max-height:100%;background:rgba(10,11,13,.97);border:1px solid ${C.line2}}
+.oa-planner-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid ${C.line}}
+.oa-select{height:30px;background:${C.bg2};border:1px solid ${C.line2};color:${C.fg};font-family:${MONO};font-size:10.5px;letter-spacing:.06em;padding:0 8px;border-radius:0}
+.oa-planner-body{overflow:auto;flex:1;min-height:120px}
+.oa-table{width:100%;border-collapse:collapse;font-size:13px}
+.oa-table th{position:sticky;top:0;background:${C.bg2};text-align:left;font-family:${MONO};font-size:9.5px;font-weight:400;letter-spacing:.14em;text-transform:uppercase;color:${C.dim};padding:10px 12px;border-bottom:1px solid ${C.line}}
+.oa-table td{padding:10px 12px;border-bottom:1px solid ${C.line};white-space:nowrap;color:${C.fg}}
+.oa-table tr{cursor:pointer}.oa-table tbody tr:hover{background:${C.bg3}}
+.oa-table tr.now td:first-child{box-shadow:inset 2px 0 0 ${C.live}}
+.oa-el{display:inline-block;min-width:34px;font-variant-numeric:tabular-nums}
+.oa-el.mid{color:#e7d58a}.oa-el.hi{color:${C.watch}}
+.oa-planner-ft{padding:10px 16px;border-top:1px solid ${C.line};font-size:9.5px}
 /* sidebar tabs */
-.oa-tabs{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid ${C.line};flex-shrink:0}
-.oa-tabs button{height:44px;display:flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;border-bottom:2px solid transparent;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10.5px;letter-spacing:.14em;text-transform:uppercase}
+.oa-tabs{display:grid;grid-template-columns:1fr 1.25fr 1fr;border-bottom:1px solid ${C.line};flex-shrink:0}
+.oa-tabs button{height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 4px;background:none;border:0;border-bottom:2px solid transparent;color:${C.mut};cursor:pointer;font-family:${MONO};font-size:10.5px;letter-spacing:.14em;text-transform:uppercase}
 .oa-tabs button+button{border-left:1px solid ${C.line}}
 .oa-tabs button:hover{color:${C.fg}}
 .oa-tabs button.on{color:${C.fg};border-bottom-color:${C.fg}}
-.oa-tabs .n{color:${C.dim}}
+.oa-tabs .n{color:${C.dim};font-size:10px;letter-spacing:.06em}
 .oa-tabs .n.hot{color:${C.sig}}
 /* conjunctions tab */
 .oa-cj-bar{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid ${C.line};flex-shrink:0}
@@ -198,6 +251,9 @@ const CSS = `
   .oa-panel{left:12px;right:12px;top:auto;bottom:12px;width:auto}
   .oa-risk span{display:none}
   .oa-hud{display:none}
+  .oa-planner-wrap{left:8px !important;right:8px !important;top:8px;bottom:8px}
+  .oa-help-pop{left:8px;right:8px;width:auto}
+  .oa-help{display:none}
 }
 `
 
@@ -236,6 +292,14 @@ export default function App() {
   const [conjCount,  setConjCount]  = useState(0)
   const [authProblem, setAuthProblem] = useState(null)
   const [sideTab,    setSideTab]    = useState('cat')
+  const [station,    setStation]    = useState(null)
+  const [passes,     setPasses]     = useState({})
+  const [passesLoading, setPassesLoading] = useState(false)
+  const [plannerOpen, setPlannerOpen] = useState(false)
+  const [plannerHours, setPlannerHours] = useState(24)
+  const [helpOpen,   setHelpOpen]   = useState(false)
+  const [tip,        setTip]        = useState(() => { try { return !localStorage.getItem('orbitos_tip_seen') } catch { return false } })
+  const hideTip = () => { setTip(false); try { localStorage.setItem('orbitos_tip_seen', '1') } catch {} }
   const [loading,    setLoading]    = useState(true)
   const [loadMsg,    setLoadMsg]    = useState('Connecting to catalogue')
   const [showAuth,   setShowAuth]   = useState(false)
@@ -310,6 +374,36 @@ export default function App() {
     setWatchBusy(false)
   }
 
+  // Ground station and passes of watched satellites over it
+  useEffect(() => { if (user) loadStation(user.id).then(setStation); else { setStation(null); setPlannerOpen(false) } }, [user])
+  const saveMyStation = async st => {
+    const { error } = await saveStation(user.id, st)
+    if (error) return error
+    setStation(await loadStation(user.id))
+    return null
+  }
+  const removeMyStation = async () => { await deleteStation(user.id); setStation(null); setPlannerOpen(false) }
+
+  const watchedKey = watched.map(w => w.satellite_id).join(',')
+  useEffect(() => {
+    if (!station || !watched.length || !satReady || !satellites.length) { setPasses({}); return }
+    let alive = true
+    const run = async () => {
+      setPassesLoading(true)
+      const out = {}
+      for (const w of watched) {
+        const rec = getSatrec(satellites.find(x => x.id === w.satellite_id))
+        if (rec) { try { out[w.satellite_id] = findPasses(rec, station, { hours: plannerHours }) } catch {} }
+        await new Promise(r => setTimeout(r, 0)) // keep the page responsive between satellites
+        if (!alive) return
+      }
+      setPasses(out); setPassesLoading(false)
+    }
+    run()
+    const iv = setInterval(run, 10 * 60 * 1000)
+    return () => { alive = false; clearInterval(iv) }
+  }, [station, watchedKey, satReady, satellites, plannerHours])
+
   const riskIds = useMemo(() => new Set(risks.flatMap(r => [r.id1, r.id2])), [risks])
 
   const sats = useMemo(() => satellites.map(s => ({
@@ -338,6 +432,20 @@ export default function App() {
     return () => clearInterval(iv)
   }, [selId, selTle, satReady])
 
+  // Next pass of the selected satellite over the user's station (any satellite, not just watched ones)
+  const [selPass, setSelPass] = useState(null)
+  useEffect(() => {
+    if (!selId || !station || !satReady) { setSelPass(null); return }
+    const rec = getSatrec(satellites.find(x => x.id === selId))
+    const run = () => { try { setSelPass(rec ? (findPasses(rec, station, { hours: 48 }).find(p => p.los > Date.now()) || false) : null) } catch { setSelPass(null) } }
+    run()
+    const iv = setInterval(run, 60000)
+    return () => clearInterval(iv)
+  }, [selId, selTle, station, satReady])
+
+  const passNames = useMemo(() => Object.fromEntries(watched.map(w => [w.satellite_id, w.satellite_name])), [watched])
+  const pickId = id => { const s = sats.find(x => x.id === id); if (s) setSelected(s) }
+
   const toggleCat = cat => setHidden(h => { const n = new Set(h); n.has(cat) ? n.delete(cat) : n.add(cat); return n })
   const pick = useCallback(s => { setSelected(s); if (s) setListOpen(false) }, [])
 
@@ -361,6 +469,7 @@ export default function App() {
             <div className="oa-risk oa-mono" style={{ cursor: 'pointer' }} onClick={() => { setSideTab('conj'); setListOpen(true) }}
               title="Show conjunctions"><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
           )}
+          <button className="oa-btn sec oa-help" onClick={() => setHelpOpen(o => !o)} aria-expanded={helpOpen} aria-label="How OrbitOS works" title="How it works">?</button>
           <button className={'oa-btn ' + (user ? 'user' : 'sec hide-sm')} onClick={() => setShowAuth(true)}>
             {user ? user.email.split('@')[0] : 'Sign in'}
           </button>
@@ -373,7 +482,12 @@ export default function App() {
       {/* Body */}
       <div className="oa-body">
         {listOpen && <div className="oa-scrim" onClick={() => setListOpen(false)} />}
-        <Sidebar tab={sideTab} onTab={setSideTab} authProblem={authProblem} screened={screened} satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
+        <Sidebar tab={sideTab} onTab={setSideTab} mineCount={watched.length}
+          mine={<MySatellites user={user} onSignIn={() => setShowAuth(true)} watched={watched} byId={new Map(sats.map(s => [s.id, s]))} risks={risks}
+            passesBySat={passes} passesLoading={passesLoading} station={station} onSaveStation={saveMyStation} onRemoveStation={removeMyStation}
+            onOpenPlanner={() => { setPlannerOpen(true); setListOpen(false) }} onSelect={pick} selectedId={sel?.id}
+            onUnwatch={id => doWatch(() => unwatch(user.id, id))} onThreshold={(id, km) => doWatch(() => setThreshold(user.id, id, km))}
+            limit={WATCH_LIMIT} isPro={isPro} busy={watchBusy} />} authProblem={authProblem} screened={screened} satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
 
         <main className="oa-view">
           {loading ? (
@@ -383,11 +497,42 @@ export default function App() {
               <div className="oa-mono oa-dim">{loadMsg}</div>
             </div>
           ) : view === '3d' ? (
-            <Globe satellites={shown} selected={sel} onSelectSat={pick} track={track} />
+            <Globe satellites={shown} selected={sel} onSelectSat={pick} track={track} station={station} />
           ) : (
-            <MapView2D satellites={shown} selected={sel} onSelect={pick} track={track} />
+            <MapView2D satellites={shown} selected={sel} onSelect={pick} track={track} station={station} />
           )}
 
+
+          {plannerOpen && station && (
+            <div className="oa-planner-wrap" style={{ right: sel ? 332 : 16 }}>
+              <PassPlanner station={station} passesBySat={passes} names={passNames} hours={plannerHours} onHours={setPlannerHours}
+                loading={passesLoading} onClose={() => setPlannerOpen(false)} onSelect={pickId} />
+            </div>
+          )}
+
+          {helpOpen && (
+            <section className="oa-help-pop" aria-label="How OrbitOS works">
+              <div className="oa-panel-hd"><span className="oa-mono oa-mut">How it works</span><button className="oa-x" onClick={() => setHelpOpen(false)} aria-label="Close">×</button></div>
+              <div style={{ padding: '14px 16px 6px' }}>
+                {[['#ffffff', 'Selected satellite'], [C.watch, 'Satellites you watch'], [C.sig, 'Predicted close approach (under 5 km, next 24 h)'], [C.live, 'Orbit path of the selected satellite'], [C.station, 'Your ground station']].map(([c, t]) => (
+                  <div key={t} className="oa-key"><i style={{ background: c }} />{t}</div>
+                ))}
+              </div>
+              <ul className="oa-help-list">
+                <li><b>Click</b> any satellite to see where it is and its path.</li>
+                <li><b>Watch</b> a satellite to get an email when something is predicted to pass close to it.</li>
+                <li><b>Mine</b> (left) lists your satellites. Add a ground station there to plan passes.</li>
+                <li>Data refreshes every 6 hours. All times are UTC.</li>
+              </ul>
+            </section>
+          )}
+
+          {tip && !loading && !sel && !helpOpen && (
+            <div className="oa-tip" role="status">
+              <span>New here? <b>Click any satellite</b> to see its path. <b>Sign in</b> to watch satellites and plan passes over your ground station.</span>
+              <button className="oa-x" onClick={hideTip} aria-label="Dismiss tip">×</button>
+            </div>
+          )}
 
           {sel && (
             <section className="oa-panel" aria-label="Selected object">
@@ -402,6 +547,19 @@ export default function App() {
                   {[['Latitude', fmtLat(sel.position.lat)], ['Longitude', fmtLon(sel.position.lon)], ['Altitude', Math.round(sel.position.alt).toLocaleString() + ' km'], ['Regime', regime(sel.position.alt)]].map(([l, v]) => (
                     <div className="oa-cell" key={l}><div className="oa-mono oa-dim">{l}</div><div className="v">{v}</div></div>
                   ))}
+                  {station && (
+                    <div className="oa-cell full">
+                      <div className="oa-mono oa-dim">Next pass over {station.name}</div>
+                      <div style={{ fontSize: 14, lineHeight: 1.5, marginTop: 8 }}>
+                        {selPass === null ? <span className="oa-dim">Working out…</span>
+                          : selPass === false ? <span className="oa-dim">None above {Number(station.min_elevation)}° in the next 48 h</span>
+                          : selPass.continuous ? 'Above your horizon the whole time'
+                          : selPass.inProgress ? <><b style={{ fontWeight: 500, color: C.live }}>Overhead now</b> · max {Math.round(selPass.maxEl)}°</>
+                          : <>{whenUTC(selPass.aos)} UTC · <span className="oa-dim">{untilText(selPass.aos)}</span><br />
+                              <span className="oa-mono oa-dim">Max {Math.round(selPass.maxEl)}° · {durText(selPass.duration)} · {compass(selPass.azAos)} → {compass(selPass.azLos)}</span></>}
+                      </div>
+                    </div>
+                  )}
                   <div className="oa-cell full">
                     <div className="oa-mono oa-dim">Next 24 h</div>
                     {!user ? (
@@ -474,8 +632,8 @@ export default function App() {
               </div>
             </section>
           )}
-          <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
-            style={{ bottom: 12 }}>Data: CelesTrak</a>
+          {!plannerOpen && <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
+            style={{ bottom: 12 }}>Data: CelesTrak</a>}
         </main>
       </div>
 

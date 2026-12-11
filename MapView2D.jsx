@@ -8,18 +8,20 @@ const R = { x: 0, y: 0, w: 1, h: 1 }
 const lx = lon => R.x + ((lon + 180) / 360) * R.w
 const ly = lat => R.y + ((90 - lat) / 180) * R.h
 
-export default function MapView2D({ satellites = [], selected, onSelect, track = null }) {
+export default function MapView2D({ satellites = [], selected, onSelect, track = null, station = null }) {
   const canvasRef = useRef(null)
   const stateRef  = useRef({ hovered: null })
   const animRef   = useRef(null)
   const satsRef   = useRef(satellites)
   const selRef    = useRef(selected)
   const trackRef  = useRef(track)
+  const stationRef = useRef(station)
   const mapRef    = useRef(null) // cached static basemap
 
   useEffect(() => { satsRef.current = satellites }, [satellites])
   useEffect(() => { selRef.current  = selected   }, [selected])
   useEffect(() => { trackRef.current = track     }, [track])
+  useEffect(() => { stationRef.current = station }, [station])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -105,6 +107,16 @@ export default function MapView2D({ satellites = [], selected, onSelect, track =
           ctx.strokeStyle = b.past ? 'rgba(125,211,252,0.25)' : 'rgba(125,211,252,0.8)'
           ctx.beginPath(); ctx.moveTo(lx(a.lon), ly(a.lat)); ctx.lineTo(lx(b.lon), ly(b.lat)); ctx.stroke()
         }
+      }
+
+      // The user's ground station: an amber diamond
+      const gs = stationRef.current
+      if (gs) {
+        const gx = lx(Number(gs.longitude)), gy = ly(Number(gs.latitude))
+        ctx.fillStyle = C.station; ctx.strokeStyle = C.bg; ctx.lineWidth = 1.5
+        ctx.beginPath(); ctx.moveTo(gx, gy - 6); ctx.lineTo(gx + 6, gy); ctx.lineTo(gx, gy + 6); ctx.lineTo(gx - 6, gy); ctx.closePath(); ctx.fill(); ctx.stroke()
+        ctx.font = `500 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = C.station
+        ctx.fillText(String(gs.name || '').toUpperCase(), gx + 10, gy)
       }
 
       const hov = stateRef.current.hovered

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LAND } from './landGeo.js'
 import { C, catOf } from './theme.js'
 
@@ -35,11 +35,13 @@ function addWireframe(viewer, Cesium) {
   }
 }
 
-export default function Globe({ satellites=[], selected, onSelectSat, onViewerReady, track=null }) {
+export default function Globe({ satellites=[], selected, onSelectSat, onViewerReady, track=null, station=null }) {
   const containerRef = useRef(null)
   const viewerRef    = useRef(null)
   const pointsRef    = useRef(null)
   const pathRef      = useRef(null)
+  const [ready, setReady] = useState(false) // set once Cesium has finished setting up
+  const stationEntRef = useRef(null)
   const labelsRef    = useRef(null)
   const byIdRef      = useRef(new Map())
   const orbitRef     = useRef({})
@@ -115,6 +117,7 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
         } catch {}
 
         viewerRef.current = viewer
+        setReady(true)
         onViewerReady?.(viewer)
       } catch (err) { console.error('[Globe] Init failed:', err.message) }
     }
@@ -174,6 +177,21 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
     for (const [id, pt] of byId) if (!seen.has(id)) { pts.remove(pt); byId.delete(id) }
   }, [satellites, selected])
 
+  // The user's ground station: an amber point with its name
+  useEffect(() => {
+    const viewer = viewerRef.current, Cesium = window.Cesium
+    if (!viewer || !Cesium || viewer.isDestroyed()) return
+    if (stationEntRef.current) { try { viewer.entities.remove(stationEntRef.current) } catch {} ; stationEntRef.current = null }
+    if (!station) return
+    stationEntRef.current = viewer.entities.add({
+      position: Cesium.Cartesian3.fromDegrees(Number(station.longitude), Number(station.latitude), (Number(station.altitude_m) || 0) + 2000),
+      point: { pixelSize: 9, color: Cesium.Color.fromCssColorString(C.station), outlineColor: Cesium.Color.fromCssColorString(C.bg), outlineWidth: 2 },
+      label: { text: String(station.name || '').toUpperCase(), font: LABEL_FONT, fillColor: Cesium.Color.fromCssColorString(C.station),
+        outlineColor: Cesium.Color.fromCssColorString(C.bg), outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM, pixelOffset: new Cesium.Cartesian2(0, -12) },
+    })
+  }, [station, ready])
+
   // Orbit path of the selected satellite: bright ahead, faint behind
   useEffect(() => {
     const viewer = viewerRef.current, Cesium = window.Cesium
@@ -188,7 +206,7 @@ export default function Globe({ satellites=[], selected, onSelectSat, onViewerRe
     const mat = (alpha) => Cesium.Material.fromType('Color', { color: Cesium.Color.fromCssColorString(C.live).withAlpha(alpha) })
     if (past.length > 1) lines.add({ positions: toCart(past), width: 1.5, material: mat(0.25) })
     if (ahead.length > 1) lines.add({ positions: toCart(ahead), width: 2, material: mat(0.85) })
-  }, [track])
+  }, [track, ready])
 
   useEffect(() => {
     const viewer = viewerRef.current, Cesium = window.Cesium
