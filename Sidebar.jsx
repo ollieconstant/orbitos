@@ -7,7 +7,7 @@ const LIMIT = 150
 export default function Sidebar({
   tab = 'cat', onTab, mine = null, mineCount = 0, authProblem = null, screened = false,
   conjCount = 0, signedIn = false, onSignIn, satellites = [], risks = [], watchedIds = new Set(),
-  fmtTca = x => x, selected, onSelect, isPro = false, hidden = new Set(), onToggleCat, open = false,
+  fmtTca = x => x, selected, onSelect, isPro = false, hidden = new Set(), onToggleCat, open = false, collapsed = false,
 }) {
   const [query, setQuery] = useState('')
   const [order, setOrder] = useState('closest')
@@ -46,7 +46,7 @@ export default function Sidebar({
   )
 
   return (
-    <aside className={'oa-side' + (open ? ' open' : '')} aria-label="Satellites and conjunctions">
+    <aside className={'oa-side' + (open ? ' open' : '') + (collapsed ? ' collapsed' : '')} aria-label="Satellites and conjunctions" aria-hidden={collapsed && !open ? true : undefined} inert={collapsed && !open ? '' : undefined}>
       <div className="oa-tabs" role="tablist">
         <button role="tab" aria-selected={tab === 'cat'} className={tab === 'cat' ? 'on' : undefined} onClick={() => onTab?.('cat')}>
           Catalogue <span className="n">{satellites.length.toLocaleString()}</span>

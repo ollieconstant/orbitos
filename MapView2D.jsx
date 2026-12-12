@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { LAND } from './landGeo.js'
 import { C, catOf } from './theme.js'
+import { sunPosition } from './astro.js'
 
 const MONO = "'JetBrains Mono', ui-monospace, monospace"
 // Map rectangle inside the canvas, kept at a true 2:1 so continents aren't stretched
@@ -8,7 +9,7 @@ const R = { x: 0, y: 0, w: 1, h: 1 }
 const lx = lon => R.x + ((lon + 180) / 360) * R.w
 const ly = lat => R.y + ((90 - lat) / 180) * R.h
 
-export default function MapView2D({ satellites = [], selected, onSelect, track = null, station = null }) {
+export default function MapView2D({ satellites = [], selected, onSelect, track = null, station = null, time = null }) {
   const canvasRef = useRef(null)
   const stateRef  = useRef({ hovered: null })
   const animRef   = useRef(null)
@@ -17,11 +18,13 @@ export default function MapView2D({ satellites = [], selected, onSelect, track =
   const trackRef  = useRef(track)
   const stationRef = useRef(station)
   const mapRef    = useRef(null) // cached static basemap
+  const timeRef   = useRef(time)
 
   useEffect(() => { satsRef.current = satellites }, [satellites])
   useEffect(() => { selRef.current  = selected   }, [selected])
   useEffect(() => { trackRef.current = track     }, [track])
   useEffect(() => { stationRef.current = station }, [station])
+  useEffect(() => { timeRef.current = time }, [time])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -80,6 +83,37 @@ export default function MapView2D({ satellites = [], selected, onSelect, track =
     }
     resize()
     window.addEventListener('resize', resize)
+    // Also redraw when the map area changes size without the window resizing (e.g. the sidebar is hidden)
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null
+    ro?.observe(canvas.parentElement)
+
+    // Night side of the Earth: the line where the Sun is on the horizon, recomputed when the time moves
+    let night = null
+    function nightShade(t) {
+      if (!night || Math.abs(night.t - t) > 30000 || night.w !== R.w || night.h !== R.h) {
+        const sun = sunPosition(t), DEG = Math.PI / 180
+        const tanD = Math.tan((Math.abs(sun.dec) < 0.05 ? 0.05 * Math.sign(sun.dec || 1) : sun.dec) * DEG)
+        const pts = []
+        for (let lon = -180; lon <= 180; lon += 2) pts.push([lon, Math.atan(-Math.cos((lon - sun.lon) * DEG) / tanD) / DEG])
+        night = { t, w: R.w, h: R.h, pts, south: sun.dec >= 0, sun }
+      }
+      const { pts, south, sun } = night
+      ctx.save()
+      ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip()
+      ctx.beginPath()
+      pts.forEach(([lon, lat], i) => i ? ctx.lineTo(lx(lon), ly(lat)) : ctx.moveTo(lx(lon), ly(lat)))
+      const edge = south ? -90 : 90
+      ctx.lineTo(lx(180), ly(edge)); ctx.lineTo(lx(-180), ly(edge)); ctx.closePath()
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fill()
+      ctx.beginPath()
+      pts.forEach(([lon, lat], i) => i ? ctx.lineTo(lx(lon), ly(lat)) : ctx.moveTo(lx(lon), ly(lat)))
+      ctx.setLineDash([3, 5]); ctx.strokeStyle = 'rgba(255,210,122,0.22)'; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([])
+      // the point where the Sun is directly overhead
+      const sx = lx(sun.lon), sy = ly(sun.lat)
+      ctx.strokeStyle = 'rgba(255,210,122,0.55)'; ctx.beginPath(); ctx.arc(sx, sy, 5, 0, Math.PI * 2); ctx.stroke()
+      ctx.fillStyle = 'rgba(255,210,122,0.55)'; ctx.beginPath(); ctx.arc(sx, sy, 1.5, 0, Math.PI * 2); ctx.fill()
+      ctx.restore()
+    }
 
     function bracket(x, y, r, col) {
       const L = r * 0.5
@@ -96,6 +130,7 @@ export default function MapView2D({ satellites = [], selected, onSelect, track =
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       if (mapRef.current) ctx.drawImage(mapRef.current, 0, 0)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      nightShade(timeRef.current ?? Date.now())
 
       // Ground track of the selected satellite (faint behind, bright ahead), split at the date line
       const tr = trackRef.current
@@ -180,6 +215,7 @@ export default function MapView2D({ satellites = [], selected, onSelect, track =
     return () => {
       cancelAnimationFrame(animRef.current)
       window.removeEventListener('resize', resize)
+      ro?.disconnect()
       canvas.removeEventListener('mousemove', onMove)
       canvas.removeEventListener('click', onClick)
     }

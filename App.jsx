@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import Globe from './Globe.jsx'
 import MapView2D from './MapView2D.jsx'
 import Sidebar from './Sidebar.jsx'
@@ -14,6 +14,9 @@ import { whenUTC, untilText, durText } from './timefmt.js'
 import MySatellites from './MySatellites.jsx'
 import PassPlanner from './PassPlanner.jsx'
 import { Logo } from './site.jsx'
+import { ToolsMenu, TimeBar, OverheadPanel, InsightsPanel } from './Tools.jsx'
+import { useSimClock } from './simclock.js'
+import { orbitInfo, speedAt, sunPosition, isSunlit } from './astro.js'
 import { C, SANS, MONO, CAT, catOf } from './theme.js'
 
 // Parsing a TLE is the slow part, so do it once per satellite and reuse it
@@ -238,11 +241,63 @@ const CSS = `
 .oa-credit{position:absolute;left:14px;z-index:5;font-size:9.5px;color:${C.dim};opacity:.8}
 .oa-credit:hover{color:${C.mut}}
 
+/* sidebar hide/show */
+.oa-side{transition:width .22s ease,border-color .22s}
+.oa-side>*{min-width:304px}
+.oa-side.collapsed{width:0;border-right-width:0;overflow:hidden}
+.oa-sidebtn{width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid ${C.line2};color:${C.mut};cursor:pointer;padding:0;margin-left:-4px}
+.oa-sidebtn:hover,.oa-sidebtn.on{color:${C.fg}}
+.oa-sidebtn:hover{border-color:${C.fg}}
+/* tools menu */
+.oa-tools{position:relative}
+.oa-btn.act{border-color:${C.fg}}
+.oa-menu{position:absolute;top:40px;left:0;width:320px;background:rgba(10,11,13,.98);border:1px solid ${C.line2};padding:6px 0;z-index:40;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+.oa-menu-it{display:flex;flex-direction:column;gap:3px;width:100%;padding:10px 16px;background:none;border:0;border-left:2px solid transparent;text-align:left;cursor:pointer;color:${C.fg}}
+.oa-menu-it:hover{background:${C.bg3}}
+.oa-menu-it.on{border-left-color:${C.live}}
+.oa-menu-it:disabled{opacity:.45;cursor:default}
+.oa-menu-t{display:flex;align-items:center;justify-content:space-between;font-size:14px}
+.oa-menu-t kbd{font-family:${MONO};font-size:10px;color:${C.dim};border:1px solid ${C.line2};padding:1px 6px}
+.oa-menu-d{font-size:12px;color:${C.mut};line-height:1.4}
+.oa-menu-sep{height:1px;background:${C.line};margin:6px 0}
+/* simulated-time pill */
+.oa-sim{display:flex;align-items:center;gap:10px;height:30px;padding:0 4px 0 10px;color:${C.station};border:1px solid rgba(255,210,122,.45);background:rgba(255,210,122,.06);cursor:pointer;font-variant-numeric:tabular-nums}
+.oa-sim-live{padding:3px 8px;background:${C.station};color:${C.bg}}
+.oa-seg .short{display:none}
+/* time machine */
+.oa-time-wrap{position:absolute;left:16px;bottom:16px;z-index:11;display:flex;justify-content:center;pointer-events:none}
+.oa-time{pointer-events:auto;width:100%;max-width:720px;background:rgba(10,11,13,.97);border:1px solid ${C.line2};padding:14px 16px 16px}
+.oa-time-top{display:flex;justify-content:space-between;gap:12px;margin-bottom:12px}
+.oa-time-clock{font-size:28px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:4px 0 2px}
+.oa-time-clock span{font-family:${MONO};font-size:11px;letter-spacing:.14em;color:${C.dim}}
+.oa-time-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.oa-time-row .oa-th button{height:30px}
+.oa-time-go{display:flex;gap:6px}
+.oa-time-go input{height:30px;background:${C.bg2};border:1px solid ${C.line2};color:${C.fg};padding:0 8px;font-family:${MONO};font-size:11px;border-radius:0;color-scheme:dark}
+.oa-time-go .oa-btn,.oa-time-row>.oa-btn{height:30px}
+.oa-time-row>.oa-btn:last-child{margin-left:auto}
+/* overhead + insights */
+.oa-check{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:${C.mut};cursor:pointer}
+.oa-check input{accent-color:${C.watch}}
+.oa-dot{display:inline-block;width:6px;height:6px;margin-right:8px;vertical-align:middle}
+.oa-ins-big{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid ${C.line};margin:12px 0 6px}
+.oa-ins-big>div{padding:12px;display:flex;flex-direction:column;gap:6px}
+.oa-ins-big>div+div{border-left:1px solid ${C.line}}
+.oa-ins-big b{font-size:22px;font-weight:500;letter-spacing:-.02em}
+.oa-ins-big .oa-mono{font-size:9.5px}
+.oa-planner h4{margin:18px 0 8px;font-weight:400;font-size:9.5px}
+.oa-bar-row{display:grid;grid-template-columns:130px 1fr 56px;gap:10px;align-items:center;font-size:12.5px;color:${C.mut};margin:5px 0}
+.oa-bar-t{height:8px;background:${C.bg3};position:relative}
+.oa-bar-t i{position:absolute;left:0;top:0;bottom:0;display:block;opacity:.85}
+.oa-bar-n{text-align:right;font-variant-numeric:tabular-nums;color:${C.fg}}
+.oa-panel{max-height:calc(100% - 32px);overflow-y:auto}
+.oa-panel::-webkit-scrollbar{width:4px}.oa-panel::-webkit-scrollbar-thumb{background:${C.line2}}
+
 @media (max-width:900px){
   .oa-stat.hide-md{display:none}
 }
 @media (max-width:760px){
-  .oa-top{gap:10px;padding:0 10px 0 12px}
+  .oa-top{gap:7px;padding:0 8px}
   .oa-logo span,.oa-sep,.oa-stat,.oa-btn.sec.hide-sm{display:none}
   .oa-listbtn{display:inline-flex}
   .oa-side{position:absolute;left:0;top:0;bottom:0;width:min(86vw,320px);transform:translateX(-100%);transition:transform .25s;z-index:30}
@@ -254,6 +309,22 @@ const CSS = `
   .oa-planner-wrap{left:8px !important;right:8px !important;top:8px;bottom:8px}
   .oa-help-pop{left:8px;right:8px;width:auto}
   .oa-help{display:none}
+  .oa-sidebtn{display:none}
+  .oa-side.collapsed{width:min(86vw,320px);overflow:visible}
+  .oa-side>*{min-width:0}
+  .oa-time-wrap{left:8px !important;right:8px !important;bottom:8px}
+  .oa-panel{bottom:calc(var(--tbh) + 12px)}
+  .oa-seg .full,.oa-sim .sec,.oa-menu-t kbd,.oa-menu-it.desk{display:none}
+  .oa-seg .short{display:inline}
+  .oa-logo{display:none}
+  .oa-right{gap:8px}
+  .oa-sim{padding:0 8px}
+  .oa-seg button{padding:0 10px}
+  .oa-tools .oa-btn{padding:0 10px}
+  .oa-time-clock{font-size:22px}
+  .oa-menu{position:fixed;left:8px;right:8px;top:56px;width:auto}
+  .oa-sim{padding-left:8px}
+  .oa-sim-live{display:none}
 }
 `
 
@@ -295,9 +366,28 @@ export default function App() {
   const [station,    setStation]    = useState(null)
   const [passes,     setPasses]     = useState({})
   const [passesLoading, setPassesLoading] = useState(false)
-  const [plannerOpen, setPlannerOpen] = useState(false)
+  // One panel at a time on the left of the map: help, pass planner, overhead, insights
+  const [leftPanel,  setLeftPanel]  = useState(null)
+  const plannerOpen = leftPanel === 'planner', helpOpen = leftPanel === 'help'
+  const setPlannerOpen = v => setLeftPanel(p => v ? 'planner' : p === 'planner' ? null : p)
+  const setHelpOpen = v => setLeftPanel(p => (typeof v === 'function' ? v(p === 'help') : v) ? 'help' : p === 'help' ? null : p)
+  const togglePanel = name => setLeftPanel(p => p === name ? null : name)
+  const [timeOpen,   setTimeOpen]   = useState(false)
+  // Height of the time machine bar, so panels on the left stop above it
+  const [timeH, setTimeH] = useState(0)
+  const timeRO = useRef(null)
+  const timeRefCb = useCallback(el => {
+    timeRO.current?.disconnect(); timeRO.current = null
+    if (!el) { setTimeH(0); return }
+    timeRO.current = new ResizeObserver(() => setTimeH(el.offsetHeight))
+    timeRO.current.observe(el); setTimeH(el.offsetHeight)
+  }, [])
+  const clock = useSimClock()
+  const [simNow,     setSimNow]     = useState(() => Date.now())
+  // Hide the sidebar to give the map the full width; remembered on this device
+  const [sideHidden, setSideHidden] = useState(() => { try { return localStorage.getItem('orbitos_side') === 'hidden' } catch { return false } })
+  const toggleSide = useCallback(() => setSideHidden(h => { try { localStorage.setItem('orbitos_side', h ? 'shown' : 'hidden') } catch {} return !h }), [])
   const [plannerHours, setPlannerHours] = useState(24)
-  const [helpOpen,   setHelpOpen]   = useState(false)
   const [tip,        setTip]        = useState(() => { try { return !localStorage.getItem('orbitos_tip_seen') } catch { return false } })
   const hideTip = () => { setTip(false); try { localStorage.setItem('orbitos_tip_seen', '1') } catch {} }
   const [loading,    setLoading]    = useState(true)
@@ -324,18 +414,25 @@ export default function App() {
     }).then((r) => { setSatellites(r.satellites); setLoading(false) })
   }, [])
 
+  // Positions at the clock's time. Live: every 5 s. Time machine running: as often as the device can
+  // manage (working out ~17,000 orbits takes a moment). Paused: once.
+  const clockNow = clock.now, clockLive = clock.live, clockRate = clock.rate
   useEffect(() => {
     if (!satReady || !satellites.length) return
+    let timer = null, alive = true
     const run = () => {
-      const now  = Date.now()
+      const t0 = performance.now(), now = clockNow()
       const pos  = {}
       satellites.forEach(s => { const p = propagate(s, now); if (p) pos[s.id] = p })
-      setPositions(pos)
+      if (!alive) return
+      setPositions(pos); setSimNow(now)
+      const took = performance.now() - t0
+      if (clockLive) timer = setTimeout(run, 5000)
+      else if (clockRate !== 0) timer = setTimeout(run, Math.min(2000, Math.max(250, took * 3)))
     }
     run()
-    const iv = setInterval(run, 5000)
-    return () => clearInterval(iv)
-  }, [satReady, satellites])
+    return () => { alive = false; clearTimeout(timer) }
+  }, [satReady, satellites, clockNow, clockLive, clockRate])
 
   // Close approaches come from the server-side screening run (screen.py), refreshed every 5 minutes.
   // Signed-in users get the full list; signed-out visitors only get the count.
@@ -421,16 +518,48 @@ export default function App() {
   const sel = selected ? sats.find(s => s.id === selected.id) || selected : null
 
   // Recompute the selected satellite's path when the selection changes, then once a minute
-  const [track, setTrack] = useState(null)
+  // The selected satellite's path around the clock's time (follows the time machine)
   const selId = sel?.id, selTle = sel?.tle1
+  const track = useMemo(() => {
+    if (!selId || !satReady) return null
+    return orbitTrack(satellites.find(x => x.id === selId), simNow)
+  }, [selId, selTle, satReady, simNow])
+  const selInfo = useMemo(() => sel?.tle1 ? orbitInfo(sel.tle1, sel.tle2) : null, [selId, selTle])
+  const selLit = sel?.position ? isSunlit(sel.position, sunPosition(simNow)) : null
+
+  // Shared links: /app?sat=25544&t=2026-12-12T18:00:00Z opens that satellite at that moment
+  const linkDone = useRef(false)
   useEffect(() => {
-    if (!selId || !satReady) { setTrack(null); return }
-    const s = satellites.find(x => x.id === selId)
-    const run = () => setTrack(orbitTrack(s))
-    run()
-    const iv = setInterval(run, 60000)
-    return () => clearInterval(iv)
-  }, [selId, selTle, satReady])
+    if (linkDone.current || !satellites.length) return
+    linkDone.current = true
+    const q = new URLSearchParams(window.location.search)
+    const t = Date.parse(q.get('t') || '')
+    if (!isNaN(t)) { clock.jump(t); clock.pause(); setTimeOpen(true) }
+    const id = parseInt(q.get('sat') || '', 10)
+    if (id) { const s = satellites.find(x => x.id === id); if (s) setSelected(s) }
+  }, [satellites])
+  const copyLink = async () => {
+    const q = new URLSearchParams()
+    if (sel) q.set('sat', sel.id)
+    if (!clock.live) q.set('t', new Date(simNow).toISOString().slice(0, 19) + 'Z')
+    const url = `${window.location.origin}/app${q.toString() ? '?' + q : ''}`
+    try { await navigator.clipboard.writeText(url); setPlanNote('Link copied') } catch { setPlanNote(url) }
+    setTimeout(() => setPlanNote(n => n === 'Link copied' ? null : n), 2500)
+  }
+
+  // Keyboard shortcuts (ignored while typing in a box)
+  useEffect(() => {
+    const onKey = e => {
+      if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return
+      if (e.key === '[') { e.preventDefault(); toggleSide() }
+      else if (e.key === 't' || e.key === 'T') setTimeOpen(o => !o)
+      else if (e.key === 'l' || e.key === 'L') clock.goLive()
+      else if (e.key === ' ' && timeOpen) { e.preventDefault(); clock.toggle() }
+      else if (e.key === 'Escape') { if (leftPanel) setLeftPanel(null); else setSelected(null) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [timeOpen, leftPanel, toggleSide, clock.goLive, clock.toggle])
 
   // Next pass of the selected satellite over the user's station (any satellite, not just watched ones)
   const [selPass, setSelPass] = useState(null)
@@ -449,24 +578,47 @@ export default function App() {
   const toggleCat = cat => setHidden(h => { const n = new Set(h); n.has(cat) ? n.delete(cat) : n.add(cat); return n })
   const pick = useCallback(s => { setSelected(s); if (s) setListOpen(false) }, [])
 
+  const toolItems = [
+    { label: 'Time machine', key: 'T', on: timeOpen, desc: 'Rewind, pause or fast-forward every satellite', onClick: () => setTimeOpen(o => !o) },
+    { label: 'Overhead now', on: leftPanel === 'overhead', desc: "What's above you, and what you might see with your eyes", onClick: () => togglePanel('overhead') },
+    { label: 'Pass planner', on: plannerOpen, desc: !user ? 'Sign in and add a ground station first' : !station ? 'Add a ground station in Tracked first' : 'When your tracked satellites pass over your station',
+      onClick: () => { if (user && station) togglePanel('planner'); else if (!user) setShowAuth(true); else { setSideTab('mine'); setSideHidden(false); setListOpen(true) } } },
+    { label: 'Orbit insights', on: leftPanel === 'insights', desc: 'How crowded each orbit is, and how fresh the data is', onClick: () => togglePanel('insights') },
+    '-',
+    { label: 'Copy link to this view', desc: sel ? `Opens ${sel.name}${clock.live ? '' : ' at this time'}` : clock.live ? 'Select a satellite to include it' : 'Opens the tracker at this time', onClick: copyLink },
+    { label: sideHidden ? 'Show sidebar' : 'Hide sidebar', key: '[', desc: 'More room for the map', onClick: toggleSide, desktopOnly: true },
+  ]
+  const leftOpen = leftPanel && (leftPanel !== 'planner' || station)
+
   return (
-    <div className="oa">
+    <div className="oa" style={{ '--tbh': timeOpen ? timeH + 'px' : '0px' }}>
       <style>{CSS}</style>
 
       {/* Top bar */}
       <header className="oa-top">
-        <button className="oa-btn sec oa-listbtn" onClick={() => setListOpen(o => !o)} aria-label="Toggle catalogue">List</button>
+        <button className="oa-btn sec oa-listbtn" onClick={() => setListOpen(o => !o)} aria-label="Toggle catalogue" style={{ width: 32, padding: 0, justifyContent: 'center' }}>
+          <svg width="14" height="14" viewBox="0 0 14 14" stroke="currentColor" strokeWidth="1.3"><line x1="1" y1="3" x2="13" y2="3" /><line x1="1" y1="7" x2="13" y2="7" /><line x1="1" y1="11" x2="13" y2="11" /></svg></button>
+        <button className={'oa-sidebtn' + (sideHidden ? '' : ' on')} onClick={toggleSide} aria-label={sideHidden ? 'Show sidebar' : 'Hide sidebar'} title={(sideHidden ? 'Show' : 'Hide') + ' sidebar  ['} aria-pressed={!sideHidden}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2"><rect x="1.5" y="2.5" width="13" height="11" /><line x1="6" y1="2.5" x2="6" y2="13.5" />{!sideHidden && <rect x="1.5" y="2.5" width="4.5" height="11" fill="currentColor" stroke="none" opacity=".35" />}</svg>
+        </button>
         <a href="/" className="oa-logo"><Logo size={20} /><span>ORBITOS</span></a>
         <div className="oa-sep" />
         <div className="oa-seg" role="tablist">
-          {[['3d','3D Globe'],['2d','2D Map']].map(([v,l]) => (
-            <button key={v} className={view === v ? 'on' : undefined} onClick={() => setView(v)} role="tab" aria-selected={view === v}>{l}</button>
+          {[['3d','3D Globe','3D'],['2d','2D Map','2D']].map(([v,l,sh]) => (
+            <button key={v} className={view === v ? 'on' : undefined} onClick={() => setView(v)} role="tab" aria-selected={view === v}><span className="full">{l}</span><span className="short">{sh}</span></button>
           ))}
         </div>
+        <ToolsMenu items={toolItems} />
         <div className="oa-right">
-          <div className="oa-stat oa-mono"><span className="oa-live" /><b>{sats.length.toLocaleString()}</b> objects</div>
+          {!clock.live && (
+            <button className="oa-sim oa-mono" onClick={() => setTimeOpen(true)} title="Showing a simulated time. Click for the time machine.">
+              {clock.paused ? '❚❚' : clock.dir < 0 ? '◀' : '▶'}<span className="sec"> {new Date(simNow).toISOString().slice(11, 16)}</span><span className="sec">{new Date(simNow).toISOString().slice(16, 19)} UTC</span>
+              <span className="oa-sim-live" role="button" tabIndex={0} onClick={e => { e.stopPropagation(); clock.goLive() }}>Go live</span>
+            </button>
+          )}
+          <div className="oa-stat oa-mono hide-md"><span className="oa-live" style={clock.live ? undefined : { animation: 'none', background: C.dim }} /><b>{sats.length.toLocaleString()}</b> objects</div>
           {conjCount > 0 && (
-            <div className="oa-risk oa-mono" style={{ cursor: 'pointer' }} onClick={() => { setSideTab('conj'); setListOpen(true) }}
+            <div className="oa-risk oa-mono" style={{ cursor: 'pointer' }} onClick={() => { setSideTab('conj'); setListOpen(true); setSideHidden(false) }}
               title="Show conjunctions"><i />{conjCount}<span>&nbsp;conjunction{conjCount > 1 ? 's' : ''}</span></div>
           )}
           <button className="oa-btn sec oa-help" onClick={() => setHelpOpen(o => !o)} aria-expanded={helpOpen} aria-label="How OrbitOS works" title="How it works">?</button>
@@ -487,7 +639,7 @@ export default function App() {
             passesBySat={passes} passesLoading={passesLoading} station={station} onSaveStation={saveMyStation} onRemoveStation={removeMyStation}
             onOpenPlanner={() => { setPlannerOpen(true); setListOpen(false) }} onSelect={pick} selectedId={sel?.id}
             onUnwatch={id => doWatch(() => unwatch(user.id, id))} onThreshold={(id, km) => doWatch(() => setThreshold(user.id, id, km))}
-            limit={WATCH_LIMIT} isPro={isPro} busy={watchBusy} />} authProblem={authProblem} screened={screened} satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} />
+            limit={WATCH_LIMIT} isPro={isPro} busy={watchBusy} />} authProblem={authProblem} screened={screened} satellites={sats} risks={risks} conjCount={conjCount} signedIn={!!user} onSignIn={() => setShowAuth(true)} watchedIds={watchedIds} fmtTca={fmtTca} selected={sel} onSelect={pick} isPro={isPro} hidden={hidden} onToggleCat={toggleCat} open={listOpen} collapsed={sideHidden} />
 
         <main className="oa-view">
           {loading ? (
@@ -499,14 +651,22 @@ export default function App() {
           ) : view === '3d' ? (
             <Globe satellites={shown} selected={sel} onSelectSat={pick} track={track} station={station} />
           ) : (
-            <MapView2D satellites={shown} selected={sel} onSelect={pick} track={track} station={station} />
+            <MapView2D satellites={shown} selected={sel} onSelect={pick} track={track} station={station} time={simNow} />
           )}
 
 
-          {plannerOpen && station && (
-            <div className="oa-planner-wrap" style={{ right: sel ? 332 : 16 }}>
-              <PassPlanner station={station} passesBySat={passes} names={passNames} hours={plannerHours} onHours={setPlannerHours}
-                loading={passesLoading} onClose={() => setPlannerOpen(false)} onSelect={pickId} />
+          {leftOpen && leftPanel !== 'help' && (
+            <div className="oa-planner-wrap" style={{ right: sel ? 332 : 16, bottom: timeOpen ? timeH + 28 : 16 }}>
+              {leftPanel === 'planner' && <PassPlanner station={station} passesBySat={passes} names={passNames} hours={plannerHours} onHours={setPlannerHours}
+                loading={passesLoading} onClose={() => setPlannerOpen(false)} onSelect={pickId} />}
+              {leftPanel === 'overhead' && <OverheadPanel sats={sats} station={station} simNow={simNow} onSelect={pick} onClose={() => setLeftPanel(null)} />}
+              {leftPanel === 'insights' && <InsightsPanel sats={sats} simNow={simNow} onClose={() => setLeftPanel(null)} />}
+            </div>
+          )}
+
+          {timeOpen && (
+            <div className="oa-time-wrap" ref={timeRefCb} style={{ right: sel ? 332 : 16 }}>
+              <TimeBar clock={clock} simNow={simNow} onClose={() => setTimeOpen(false)} />
             </div>
           )}
 
@@ -522,12 +682,14 @@ export default function App() {
                 <li><b>Click</b> any satellite to see where it is and its path.</li>
                 <li><b>Watch</b> a satellite to get an email when something is predicted to pass close to it.</li>
                 <li><b>Tracked</b> (left) lists your satellites. Add a ground station there to plan passes.</li>
+                <li><b>Tools</b> (top) has the time machine, what's overhead, and orbit insights.</li>
+                <li>Shortcuts: <b>[</b> hide sidebar · <b>T</b> time machine · <b>Space</b> pause · <b>L</b> back to live.</li>
                 <li>Data refreshes every 6 hours. All times are UTC.</li>
               </ul>
             </section>
           )}
 
-          {tip && !loading && !sel && !helpOpen && (
+          {tip && !loading && !sel && !helpOpen && !timeOpen && (
             <div className="oa-tip" role="status">
               <span>New here? <b>Click any satellite</b> to see its path. <b>Sign in</b> to watch satellites and plan passes over your ground station.</span>
               <button className="oa-x" onClick={hideTip} aria-label="Dismiss tip">×</button>
@@ -544,7 +706,9 @@ export default function App() {
               <div className="oa-cat oa-mono oa-mut"><i style={{ background: catOf(sel.cat).color }} />{catOf(sel.cat).label}</div>
               {sel.position ? (
                 <div className="oa-cells">
-                  {[['Latitude', fmtLat(sel.position.lat)], ['Longitude', fmtLon(sel.position.lon)], ['Altitude', Math.round(sel.position.alt).toLocaleString() + ' km'], ['Regime', regime(sel.position.alt)]].map(([l, v]) => (
+                  {[['Latitude', fmtLat(sel.position.lat)], ['Longitude', fmtLon(sel.position.lon)], ['Altitude', Math.round(sel.position.alt).toLocaleString() + ' km'], ['Regime', regime(sel.position.alt)],
+                    ...(selInfo ? [['Speed', `${speedAt(selInfo, sel.position.alt).toFixed(2)} km/s`], ['One orbit', selInfo.periodMin < 600 ? `${selInfo.periodMin.toFixed(1)} min` : `${(selInfo.periodMin / 60).toFixed(1)} h`],
+                      ['Inclination', `${selInfo.inclination.toFixed(1)}°`], ['Sunlight', selLit ? 'In sunlight' : "In Earth's shadow"]] : [])].map(([l, v]) => (
                     <div className="oa-cell" key={l}><div className="oa-mono oa-dim">{l}</div><div className="v">{v}</div></div>
                   ))}
                   {station && (
@@ -632,7 +796,7 @@ export default function App() {
               </div>
             </section>
           )}
-          {!plannerOpen && <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
+          {!leftOpen && !timeOpen && <a className="oa-credit oa-mono" href="https://celestrak.org" target="_blank" rel="noopener"
             style={{ bottom: 12 }}>Data: CelesTrak</a>}
         </main>
       </div>
