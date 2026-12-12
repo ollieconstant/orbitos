@@ -440,8 +440,7 @@ var PAGE_HEADERS = {
   "Referrer-Policy": "strict-origin-when-cross-origin",
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)",
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
-  "Content-Security-Policy": "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
-  "Content-Security-Policy-Report-Only": "default-src 'self'; script-src 'self' https://cesium.com https://dev.virtualearth.net blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cesium.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss://*.supabase.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' https://cesium.com https://dev.virtualearth.net blob: 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cesium.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https: wss://*.supabase.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
 };
 function withPageHeaders(res) {
   const headers = new Headers(res.headers);
