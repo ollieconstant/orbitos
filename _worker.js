@@ -277,11 +277,14 @@ async function onRequestPost4({ request, env }) {
       case "customer.subscription.created":
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
-        const userId = await userIdForSubscription(env, obj);
+        // Stripe can deliver events out of order, so don't trust the status in this (possibly old) event:
+        // ask Stripe for the subscription as it is right now.
+        const sub = await stripeApi(env, `subscriptions/${encodeURIComponent(obj.id)}`, null, "GET");
+        const userId = await userIdForSubscription(env, sub);
         if (!userId) break;
-        const status = event.type === "customer.subscription.deleted" ? "canceled" : obj.status;
-        await saveProfile(env, { user_id: userId, plan: planFor(status), plan_status: status, stripe_customer_id: obj.customer, stripe_subscription_id: obj.id, current_period_end: periodEnd(obj) });
-        if (event.type === "customer.subscription.deleted") {
+        const status = sub.status;
+        await saveProfile(env, { user_id: userId, plan: planFor(status), plan_status: status, stripe_customer_id: sub.customer, stripe_subscription_id: sub.id, current_period_end: periodEnd(sub) });
+        if (event.type === "customer.subscription.deleted" && status === "canceled") {
           const cust = await stripeApi(env, `customers/${obj.customer}`, null, "GET").catch(() => null);
           await sendEmail(env, { to: cust?.email, subject: "Your OrbitOS Pro subscription has ended", html: emailHtml("Subscription ended", "Your account is back on the free plan. Your watched satellites are kept; alerts continue for the first 3.", "RESUBSCRIBE", `${appUrl}/pricing`) });
         }

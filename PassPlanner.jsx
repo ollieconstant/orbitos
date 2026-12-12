@@ -20,7 +20,9 @@ export default function PassPlanner({ station, passesBySat = {}, names = {}, hou
   const csv = () => {
     const head = 'Satellite,NORAD ID,Rise (UTC),Peak (UTC),Set (UTC),Max elevation (deg),Duration (s),Rise azimuth (deg),Set azimuth (deg)'
     const iso = t => new Date(t).toISOString().replace('.000Z', 'Z')
-    const body = rows.map(p => [`"${p.name.replace(/"/g, '""')}"`, p.id, iso(p.aos), iso(p.tca), iso(p.los), p.maxEl.toFixed(1), Math.round(p.duration),
+    // Quote the name, and stop spreadsheets treating a name starting with = + - @ as a formula
+    const cell = v => `"${(/^[=+\-@\t\r]/.test(v) ? "'" : '') + v.replace(/"/g, '""')}"`
+    const body = rows.map(p => [cell(String(p.name)), p.id, iso(p.aos), iso(p.tca), iso(p.los), p.maxEl.toFixed(1), Math.round(p.duration),
       p.azAos?.toFixed(0) ?? '', p.azLos?.toFixed(0) ?? ''].join(','))
     const url = URL.createObjectURL(new Blob([[head, ...body].join('\n')], { type: 'text/csv' }))
     const a = Object.assign(document.createElement('a'), { href: url, download: `orbitos-passes-${new Date().toISOString().slice(0, 10)}.csv` })
