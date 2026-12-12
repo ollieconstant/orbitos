@@ -27,12 +27,3 @@ export const startCheckout = (billing = 'monthly') => postForUrl('/api/stripe-ch
 // Sends a Pro user to Stripe's billing portal to change card, switch billing or cancel
 export const openBillingPortal = () => postForUrl('/api/billing-portal')
 
-export async function submitContactForm({ name, email, organisation, message, plan }) {
-  const res = await fetch('/api/contact', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, organisation, message, plan }),
-  })
-  if (!res.ok) throw new Error('Failed to send message')
-  return res.json()
-}

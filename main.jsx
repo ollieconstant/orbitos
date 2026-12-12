@@ -1,5 +1,8 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
+// Orbit maths, bundled with the site rather than loaded from a CDN (one less outside script)
+import * as satellite from 'satellite.js'
+window.satellite = satellite
 import './index.css'
 import App     from './App.jsx'
 import Landing from './Landing.jsx'

@@ -35,7 +35,6 @@ async function onRequest({ request, next, env }) {
   headers.set("Vary", "Origin");
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("X-Frame-Options", "DENY");
-  headers.set("X-XSS-Protection", "1; mode=block");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
@@ -44,84 +43,6 @@ async function onRequest({ request, next, env }) {
   return new Response(response.body, {
     status: response.status,
     headers
-  });
-}
-
-// functions/api/tle.js
-var tle_exports = {};
-__export(tle_exports, {
-  onRequestGet: () => onRequestGet,
-  onRequestOptions: () => onRequestOptions
-});
-async function onRequestGet({ request, env }) {
-  const url = new URL(request.url);
-  const group = url.searchParams.get("group");
-  const CELESTRAK2 = {
-    stations: "https://celestrak.org/SATCAT/elements/?GROUP=stations&FORMAT=tle",
-    starlink: "https://celestrak.org/SATCAT/elements/?GROUP=starlink&FORMAT=tle",
-    weather: "https://celestrak.org/SATCAT/elements/?GROUP=weather&FORMAT=tle",
-    science: "https://celestrak.org/SATCAT/elements/?GROUP=science&FORMAT=tle",
-    "gps-ops": "https://celestrak.org/SATCAT/elements/?GROUP=gps-ops&FORMAT=tle",
-    active: "https://celestrak.org/SATCAT/elements/?GROUP=active&FORMAT=tle",
-    // Map frontend group names to valid Celestrak names
-    nav: "https://celestrak.org/SATCAT/elements/?GROUP=gps-ops&FORMAT=tle",
-    debris: "https://celestrak.org/SATCAT/elements/?GROUP=active&FORMAT=tle"
-  };
-  const SEARCH = {
-    stations: "ISS",
-    starlink: "STARLINK",
-    weather: "NOAA",
-    science: "HUBBLE",
-    "gps-ops": "GPS",
-    active: "COSMOS",
-    nav: "GPS",
-    debris: "DEB"
-  };
-  const headers = { "Access-Control-Allow-Origin": "*", "Content-Type": "text/plain" };
-  if (!group || !CELESTRAK2[group]) {
-    return new Response(
-      JSON.stringify({ error: `Unknown group: ${group}. Valid: stations, starlink, weather, science, gps-ops, nav, debris, active` }),
-      { status: 400, headers: { ...headers, "Content-Type": "application/json" } }
-    );
-  }
-  try {
-    const res = await fetch(CELESTRAK2[group], {
-      headers: { "User-Agent": "OrbitOS/1.0" },
-      cf: { cacheTtl: 7200, cacheEverything: true }
-    });
-    if (res.ok) {
-      const text = await res.text();
-      if (text && text.includes("1 ") && text.length > 100) {
-        return new Response(text, { headers: { ...headers, "Cache-Control": "public, max-age=7200" } });
-      }
-    }
-  } catch {
-  }
-  try {
-    const term = SEARCH[group] || group.toUpperCase();
-    const res = await fetch(`https://tle.ivanstanojevic.me/api/tle?search=${term}&page-size=500`, {
-      headers: { "Accept": "application/json" }
-    });
-    if (res.ok) {
-      const json2 = await res.json();
-      const members = json2.member || json2["hydra:member"] || [];
-      if (members.length > 0) {
-        const text = members.filter((s) => s.line1 && s.line2).map((s) => `${(s.name || "UNKNOWN").padEnd(24).slice(0, 24)}
-${s.line1}
-${s.line2}`).join("\n");
-        return new Response(text, { headers: { ...headers, "Cache-Control": "public, max-age=3600" } });
-      }
-    }
-  } catch {
-  }
-  return new Response(
-    JSON.stringify({ error: `All sources failed for group: ${group}` }),
-    { status: 502, headers: { ...headers, "Content-Type": "application/json" } }
-  );
-}
-async function onRequestOptions() {
-  return new Response(null, {
-    headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS" }
   });
 }
 
@@ -159,302 +80,9 @@ async function onRequestGet2({ request, env }) {
       headers: { ...headers, "Cache-Control": "public, max-age=300, stale-while-revalidate=600" }
     });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err.message, rows: [] }), { status: 500, headers });
+    console.error("[satellites]", err);
+    return new Response(JSON.stringify({ error: "Couldn't load satellite data. Please try again shortly.", rows: [] }), { status: 500, headers });
   }
-}
-
-// functions/api/ingest.js
-var ingest_exports = {};
-__export(ingest_exports, {
-  onRequestGet: () => onRequestGet3
-});
-var CELESTRAK = "https://celestrak.org/NORAD/elements/gp.php";
-var GROUPS = [
-  { key: "stations", category: "stations" },
-  { key: "gps-ops", category: "nav" },
-  { key: "weather", category: "weather" },
-  { key: "science", category: "science" },
-  { key: "active", category: null }
-  // categorised by name below
-];
-var NAME_RULES = [
-  [/^STARLINK/, "starlink"],
-  [/^(NAVSTAR|GPS |GLONASS|COSMOS 2[45]\d\d|GSAT0|GALILEO|BEIDOU|QZS|IRNSS)/, "nav"],
-  [/^(ONEWEB|IRIDIUM|ORBCOMM|GLOBALSTAR|INTELSAT|SES|EUTELSAT|ASTRA|INMARSAT|VIASAT|TELESAT|KUIPER|O3B|AMAZONAS|HISPASAT|ECHOSTAR|SIRIUS|TDRS)/, "comms"],
-  [/^(NOAA|GOES|METEOSAT|METOP|FENGYUN|HIMAWARI|DMSP|JPSS|SUOMI)/, "weather"],
-  [/^(ISS|CSS|TIANHE|WENTIAN|MENGTIAN|TIANGONG)/, "stations"],
-  [/(DEB|R\/B)/, "debris"]
-];
-var categorise = (name) => (NAME_RULES.find(([re]) => re.test(name)) || [, "unknown"])[1];
-var json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-async function onRequestGet3({ request, env }) {
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_KEY) return json({ error: "Supabase not configured" }, 503);
-  if (env.CRON_SECRET) {
-    const url = new URL(request.url);
-    const auth = request.headers.get("Authorization") || "";
-    if (auth !== `Bearer ${env.CRON_SECRET}` && url.searchParams.get("key") !== env.CRON_SECRET) {
-      return json({ error: "Unauthorised" }, 401);
-    }
-  }
-  const started = Date.now();
-  const runAt = new Date(started).toISOString();
-  const errors = [];
-  const groups = {};
-  const byId = /* @__PURE__ */ new Map();
-  for (const g of GROUPS) {
-    try {
-      const tles = await fetchGroup(g.key);
-      let added = 0;
-      for (const t of tles) {
-        if (byId.has(t.noradId)) continue;
-        byId.set(t.noradId, { ...t, category: g.category || categorise(t.name) });
-        added++;
-      }
-      groups[g.key] = added;
-    } catch (err) {
-      groups[g.key] = 0;
-      errors.push(`${g.key}: ${err.message}`);
-      // CelesTrak asks automated clients to stop at the first error rather than keep requesting
-      const rest = GROUPS.slice(GROUPS.indexOf(g) + 1).map((x) => x.key);
-      if (rest.length) errors.push(`stopped early; skipped ${rest.join(", ")}`);
-      break;
-    }
-  }
-  const all = [...byId.values()];
-  let stored = 0;
-  if (all.length) {
-    try {
-      stored = await storeTLEs(all, runAt, env);
-      const older = `is_current=eq.true&ingested_at=lt.${encodeURIComponent(runAt)}`;
-      if (groups.active > 0) {
-        await sb(env, `tle_records?${older}`, "PATCH", { is_current: false });
-      } else {
-        const ids = all.map((t) => t.noradId);
-        for (let i = 0; i < ids.length; i += 500) {
-          await sb(env, `tle_records?${older}&norad_id=in.(${ids.slice(i, i + 500).join(",")})`, "PATCH", { is_current: false });
-        }
-      }
-    } catch (err) {
-      errors.push(`store: ${err.message}`);
-    }
-  }
-  const duration = Date.now() - started;
-  const status = stored === 0 ? "failed" : errors.length ? "partial" : "success";
-  try {
-    await sb(env, "ingest_logs", "POST", {
-      status,
-      source: "celestrak",
-      satellites_fetched: all.length,
-      satellites_updated: stored,
-      errors,
-      duration_ms: duration,
-      started_at: runAt,
-      completed_at: (/* @__PURE__ */ new Date()).toISOString()
-    });
-  } catch {
-  }
-  return json({ status, duration_ms: duration, fetched: all.length, stored, groups, errors }, status === "failed" ? 502 : 200);
-}
-// CelesTrak CSV (OMM mean elements) → TLE lines, including Alpha-5 catalogue numbers.
-// CelesTrak stopped publishing TLE text for objects numbered 100000+ (they don't fit the
-// 5-digit field), but the same mean elements are in the CSV. We format them back into TLE
-// lines ourselves, using Alpha-5 (A0000 = 100000) for the satellite number, so everything
-// downstream (satellite.js in the tracker, sgp4 in screen.py) keeps working unchanged.
-
-const OMM_ALPHA5 = "ABCDEFGHJKLMNPQRSTUVWXYZ"; // I and O are skipped
-
-function ommSatnum(n) {
-  if (n < 100000) return String(n).padStart(5, "0");
-  const lead = Math.floor(n / 10000);
-  if (lead - 10 >= OMM_ALPHA5.length) throw new Error(`catalogue number ${n} is beyond Alpha-5`);
-  return OMM_ALPHA5[lead - 10] + String(n % 10000).padStart(4, "0");
-}
-
-// TLE "assumed decimal point" exponent field, e.g. -0.000011606 → "-11606-4"
-function ommExp(v) {
-  if (!v) return " 00000-0";
-  let e = Math.floor(Math.log10(Math.abs(v))) + 1;
-  let m = Math.round((Math.abs(v) / Math.pow(10, e)) * 1e5);
-  if (m >= 100000) { m = Math.round(m / 10); e += 1; }
-  return (v < 0 ? "-" : " ") + String(m).padStart(5, "0") + (e < 0 ? "-" : "+") + Math.min(Math.abs(e), 9);
-}
-
-function ommNdot(v) {
-  const s = Math.abs(v).toFixed(8).replace(/^0/, ""); // ".00002182"
-  return (v < 0 ? "-" : " ") + s;
-}
-
-function tleChecksum(line) {
-  let sum = 0;
-  for (const ch of line) {
-    if (ch >= "0" && ch <= "9") sum += ch.charCodeAt(0) - 48;
-    else if (ch === "-") sum += 1;
-  }
-  return String(sum % 10);
-}
-
-const ommFix = (v, w, d) => Number(v).toFixed(d).padStart(w, " ");
-
-function ommToTle(o) {
-  const n = parseInt(o.NORAD_CAT_ID, 10);
-  const id = ommSatnum(n);
-  // Parse the epoch by hand: CelesTrak gives microseconds, which Date would round away
-  const em = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(o.EPOCH || "");
-  if (!em) throw new Error(`bad EPOCH for ${n}`);
-  const year = +em[1];
-  const day = (Date.UTC(year, +em[2] - 1, +em[3]) - Date.UTC(year, 0, 1)) / 864e5 + 1;
-  const doy = day + (+em[4] * 3600 + +em[5] * 60 + parseFloat(em[6])) / 86400;
-  const epoch = String(year % 100).padStart(2, "0") + doy.toFixed(8).padStart(12, "0");
-  const m = /^(\d{4})-(\d{3})([A-Z]{0,3})$/.exec((o.OBJECT_ID || "").trim());
-  const intl = (m ? m[1].slice(2) + m[2] + m[3] : "").padEnd(8, " ");
-  const elset = String(parseInt(o.ELEMENT_SET_NO, 10) || 999).slice(-4).padStart(4, " ");
-  const cls = (o.CLASSIFICATION_TYPE || "U").trim()[0] || "U";
-
-  const l1 = `1 ${id}${cls} ${intl} ${epoch} ${ommNdot(+o.MEAN_MOTION_DOT || 0)} ${ommExp(+o.MEAN_MOTION_DDOT || 0)} ${ommExp(+o.BSTAR || 0)} 0 ${elset}`;
-  const ecc = String(Math.round(+o.ECCENTRICITY * 1e7)).padStart(7, "0").slice(-7);
-  const rev = String((parseInt(o.REV_AT_EPOCH, 10) || 0) % 100000).padStart(5, " ");
-  const l2 = `2 ${id} ${ommFix(o.INCLINATION, 8, 4)} ${ommFix(o.RA_OF_ASC_NODE, 8, 4)} ${ecc} ${ommFix(o.ARG_OF_PERICENTER, 8, 4)} ${ommFix(o.MEAN_ANOMALY, 8, 4)} ${ommFix(o.MEAN_MOTION, 11, 8)}${rev}`;
-  if (l1.length !== 68 || l2.length !== 68) throw new Error(`bad TLE length for ${n}`);
-  return { noradId: n, tle1: l1 + tleChecksum(l1), tle2: l2 + tleChecksum(l2) };
-}
-
-// Minimal CSV parser (handles quoted fields with commas and doubled quotes)
-function parseCsv(text) {
-  const rows = [];
-  let row = [], field = "", q = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (q) {
-      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
-      else if (c === '"') q = false;
-      else field += c;
-    } else if (c === '"') q = true;
-    else if (c === ",") { row.push(field); field = ""; }
-    else if (c === "\n" || c === "\r") {
-      if (c === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); field = "";
-      if (row.length > 1 || row[0] !== "") rows.push(row);
-      row = [];
-    } else field += c;
-  }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  if (!rows.length) return [];
-  const head = rows[0].map(h => h.trim());
-  return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? "").trim()])));
-}
-
-const OMM_REQUIRED = ["OBJECT_NAME", "NORAD_CAT_ID", "EPOCH", "MEAN_MOTION", "ECCENTRICITY", "INCLINATION",
-  "RA_OF_ASC_NODE", "ARG_OF_PERICENTER", "MEAN_ANOMALY", "BSTAR", "MEAN_MOTION_DOT"];
-
-async function fetchGroup(group) {
-  // CSV (OMM) instead of TLE text: CelesTrak no longer publishes TLEs for catalogue numbers 100000+
-  const res = await fetch(`${CELESTRAK}?GROUP=${encodeURIComponent(group)}&FORMAT=csv`, {
-    headers: { "User-Agent": "OrbitOS/1.0 (+https://orbitos-8n5.pages.dev)" }
-  });
-  if (!res.ok) throw new Error(`Celestrak HTTP ${res.status}: ${(await res.text()).replace(/\s+/g, " ").slice(0, 140).trim()}`);
-  const text = await res.text();
-  const rows = parseCsv(text);
-  if (!rows.length || !rows[0].NORAD_CAT_ID) throw new Error(`Celestrak: ${text.slice(0, 120).trim() || "empty response"}`);
-  const missing = OMM_REQUIRED.filter((k) => !(k in rows[0]));
-  if (missing.length) throw new Error(`Celestrak CSV is missing columns: ${missing.join(", ")}`);
-  const out = [];
-  for (const r of rows) {
-    try {
-      const t = ommToTle(r);
-      out.push({ name: (r.OBJECT_NAME || String(t.noradId)).trim(), tle1: t.tle1, tle2: t.tle2, noradId: t.noradId });
-    } catch {
-      // skip a malformed row rather than failing the whole group
-    }
-  }
-  return out;
-}
-function parseEpoch(tle1) {
-  const yy = parseInt(tle1.slice(18, 20), 10);
-  const doy = parseFloat(tle1.slice(20, 32));
-  if (isNaN(yy) || isNaN(doy)) return null;
-  const year = yy >= 57 ? 1900 + yy : 2e3 + yy;
-  return new Date(Date.UTC(year, 0, 1) + (doy - 1) * 864e5).toISOString();
-}
-async function storeTLEs(tles, runAt, env) {
-  const BATCH = 2e3;
-  let n = 0;
-  for (let i = 0; i < tles.length; i += BATCH) {
-    const batch = tles.slice(i, i + BATCH);
-    const saved = await sb(
-      env,
-      "satellites?on_conflict=norad_id&select=id,norad_id",
-      "POST",
-      batch.map((t) => ({ norad_id: t.noradId, name: t.name, category: t.category, is_active: true, updated_at: runAt })),
-      "resolution=merge-duplicates,return=representation"
-    );
-    const idOf = new Map((saved || []).map((r) => [r.norad_id, r.id]));
-    const rows = batch.map((t) => ({
-      satellite_id: idOf.get(t.noradId) ?? null,
-      norad_id: t.noradId,
-      name: t.name,
-      tle1: t.tle1,
-      tle2: t.tle2,
-      epoch: parseEpoch(t.tle1),
-      source: "celestrak",
-      is_current: true,
-      ingested_at: runAt
-    }));
-    await sb(env, "tle_records", "POST", rows);
-    await sb(env, "tle_history", "POST", rows.map(({ is_current, satellite_id, ...r }) => r));
-    n += batch.length;
-  }
-  return n;
-}
-async function sb(env, path, method, body, prefer = "return=minimal") {
-  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, {
-    method,
-    headers: {
-      apikey: env.SUPABASE_SERVICE_KEY,
-      Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
-      "Content-Type": "application/json",
-      Prefer: prefer
-    },
-    body: JSON.stringify(body)
-  });
-  if (!res.ok) throw new Error(`${method} ${path.split("?")[0]} \u2192 ${res.status} ${(await res.text()).slice(0, 160)}`);
-  return prefer.includes("return=representation") ? res.json() : null;
-}
-
-// functions/api/contact.js
-var contact_exports = {};
-__export(contact_exports, {
-  onRequestOptions: () => onRequestOptions2,
-  onRequestPost: () => onRequestPost
-});
-async function onRequestPost({ request, env }) {
-  const headers = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
-  const { name, email, organisation, message, plan } = await request.json();
-  if (!name || !email || !message) return new Response(JSON.stringify({ error: "Missing fields" }), { status: 400, headers });
-  await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.RESEND_API_KEY}` }, body: JSON.stringify({ from: "OrbitOS Contact <hello@orbitos.space>", to: ["hello@orbitos.space"], subject: `New enquiry from ${name}${plan ? ` (${plan})` : ""}`, html: `<h2>New OrbitOS enquiry</h2><p><b>Name:</b> ${name}</p><p><b>Email:</b> ${email}</p><p><b>Organisation:</b> ${organisation || "Not provided"}</p><p><b>Message:</b></p><p>${message.replace(/\n/g, "<br>")}</p>` }) });
-  await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.RESEND_API_KEY}` }, body: JSON.stringify({ from: "OrbitOS <hello@orbitos.space>", to: [email], subject: "We got your message", html: `<div style="background:#0a1020;font-family:system-ui;padding:28px;color:#cbd5e1;max-width:480px;margin:0 auto"><div style="color:#38bdf8;font-weight:700;font-size:16px;margin-bottom:16px">\u25CE OrbitOS</div><h2 style="color:#f1f5f9">Thanks ${name} \u2014 we will be in touch</h2><p style="color:rgba(148,163,184,0.6);line-height:1.8">We have received your message and will get back to you within 24 hours.</p><a href="https://orbitos-8n5.pages.dev/app" style="display:block;text-align:center;background:#38bdf8;color:#0f172a;padding:12px;border-radius:8px;font-weight:700;font-size:14px;text-decoration:none;margin-top:16px">Try OrbitOS</a></div>` }) });
-  return new Response(JSON.stringify({ sent: true }), { headers });
-}
-async function onRequestOptions2() {
-  return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
-}
-
-// functions/api/send-alert.js
-var send_alert_exports = {};
-__export(send_alert_exports, {
-  onRequestOptions: () => onRequestOptions3,
-  onRequestPost: () => onRequestPost2
-});
-async function onRequestPost2({ request, env }) {
-  const headers = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json" };
-  const { to, alert } = await request.json();
-  if (!to || !alert) return new Response(JSON.stringify({ error: "Missing fields" }), { status: 400, headers });
-  const { sat1, sat2, distanceKm, severity, tcaMinutes } = alert;
-  const col = severity === "CRITICAL" ? "#f87171" : "#fb923c";
-  const res = await fetch("https://api.resend.com/emails", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.RESEND_API_KEY}` }, body: JSON.stringify({ from: "OrbitOS Alerts <alerts@orbitos.space>", to: [to], subject: `${severity}: ${sat1} x ${sat2} \u2014 ${distanceKm} km`, html: `<div style="background:#0a1020;font-family:system-ui;padding:24px;color:#cbd5e1;max-width:480px;margin:0 auto;border:1px solid ${col}44;border-radius:12px"><div style="color:#38bdf8;font-weight:700;margin-bottom:14px">\u25CE OrbitOS</div><h2 style="color:${col}">Conjunction Alert \u2014 ${severity}</h2><div style="background:${col}18;border:1px solid ${col}44;border-radius:8px;padding:16px;text-align:center;margin:16px 0"><div style="font-size:16px;font-weight:700;color:#f1f5f9;margin-bottom:4px">${sat1} x ${sat2}</div><div style="font-size:24px;font-weight:700;color:${col}">${distanceKm} km</div><div style="font-size:12px;color:rgba(148,163,184,0.5);margin-top:4px">TCA: ${tcaMinutes} minutes</div></div><a href="https://orbitos-8n5.pages.dev/app" style="display:block;text-align:center;background:#38bdf8;color:#0f172a;padding:11px;border-radius:8px;font-weight:700;font-size:14px;text-decoration:none">View in OrbitOS</a></div>` }) });
-  return new Response(JSON.stringify({ sent: res.ok }), { headers });
-}
-async function onRequestOptions3() {
-  return new Response(null, { headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS", "Access-Control-Allow-Headers": "Content-Type" } });
 }
 
 // functions/api/_billing.js — shared helpers for checkout, billing portal and the Stripe webhook
@@ -545,7 +173,8 @@ async function onRequestPost3({ request, env }) {
     const session = await stripeApi(env, "checkout/sessions", params);
     return jsonRes({ url: session.url });
   } catch (err) {
-    return jsonRes({ error: err.message }, 500);
+    console.error("[checkout]", err);
+    return jsonRes({ error: "Couldn't start checkout. Please try again, or email hello@orbitos.space." }, 500);
   }
 }
 async function onRequestOptions4() {
@@ -568,7 +197,8 @@ async function onRequestPostPortal({ request, env }) {
     const portal = await stripeApi(env, "billing_portal/sessions", { customer: profile.stripe_customer_id, return_url: `${base}/app` });
     return jsonRes({ url: portal.url });
   } catch (err) {
-    return jsonRes({ error: err.message }, 500);
+    console.error("[billing-portal]", err);
+    return jsonRes({ error: "Couldn't open billing. Please try again, or email hello@orbitos.space." }, 500);
   }
 }
 
@@ -664,7 +294,8 @@ async function onRequestPost4({ request, env }) {
     }
   } catch (err) {
     // A non-2xx makes Stripe retry the event later
-    return new Response(`Webhook handling failed: ${err.message}`, { status: 500 });
+    console.error("[stripe-webhook]", event.type, err);
+    return new Response("Webhook handling failed", { status: 500 });
   }
   return new Response(JSON.stringify({ received: true }), { headers: { "Content-Type": "application/json" } });
 }
@@ -728,15 +359,18 @@ async function onRequestGet4({ request, env }) {
   const url = new URL(request.url);
   const category = url.searchParams.get("category");
   const maxLimit = key.plan === "enterprise" ? 5e4 : 5e3;
-  const count = Math.min(parseInt(url.searchParams.get("limit") || "500"), maxLimit);
+  const count = Math.min(Math.max(parseInt(url.searchParams.get("limit") || "500", 10) || 500, 1), maxLimit);
   let query = `${env.SUPABASE_URL}/rest/v1/tle_records?is_current=eq.true&select=norad_id,name,tle1,tle2,epoch,satellites!inner(category,country)&limit=${count}&order=ingested_at.desc`;
-  if (category) query += `&satellites.category=eq.${category}`;
+  if (category) {
+    if (!/^[a-z-]{1,20}$/.test(category)) return new Response(JSON.stringify({ error: "Unknown category" }), { status: 400, headers });
+    query += `&satellites.category=eq.${category}`;
+  }
   const res = await fetch(query, { headers: { "apikey": env.SUPABASE_SERVICE_KEY, "Authorization": `Bearer ${env.SUPABASE_SERVICE_KEY}` } });
   const data = await res.json();
   fetch(`${env.SUPABASE_URL}/rest/v1/api_usage`, {
     method: "POST",
     headers: { "apikey": env.SUPABASE_SERVICE_KEY, "Authorization": `Bearer ${env.SUPABASE_SERVICE_KEY}`, "Content-Type": "application/json", "Prefer": "return=minimal" },
-    body: JSON.stringify({ api_key_id: key.id, endpoint: "/v1/satellites", method: "GET", status_code: 200, response_ms: Date.now() - t0, ip_address: request.headers.get("CF-Connecting-IP") })
+    body: JSON.stringify({ api_key_id: key.id, endpoint: "/v1/satellites", method: "GET", status_code: 200, response_ms: Date.now() - t0 })
   });
   headers["Cache-Control"] = "s-maxage=60";
   return new Response(JSON.stringify({
@@ -786,7 +420,7 @@ async function onRequestGet5({ request, env }) {
       const res = await fetch(`${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id&limit=1`, { headers: { ...svc, Prefer: "count=exact" } });
       if (!res.ok) throw new Error(`Supabase ${res.status}`);
       const count = parseInt((res.headers.get("Content-Range") || "").split("/")[1], 10) || 0;
-      return new Response(JSON.stringify({ signedIn: false, count, conjunctions: [], ...(authStatus ? { authError: authStatus } : {}) }), { headers });
+      return new Response(JSON.stringify({ signedIn: false, count, conjunctions: [] }), { headers });
     }
     const q = `${env.SUPABASE_URL}/rest/v1/conjunctions?${filter}&select=sat1_norad_id,sat1_name,sat2_norad_id,sat2_name,distance_km,severity,tca_estimate,detected_at&order=distance_km.asc&limit=${limit}`;
     const res = await fetch(q, { headers: svc });
@@ -794,17 +428,33 @@ async function onRequestGet5({ request, env }) {
     const rows = await res.text();
     return new Response(`{"signedIn":true,"conjunctions":${rows}}`, { headers });
   } catch (err) {
-    return new Response(JSON.stringify({ error: err.message, conjunctions: [] }), { status: 500, headers });
+    console.error("[conjunctions]", err);
+    return new Response(JSON.stringify({ error: "Couldn't load conjunctions. Please try again shortly.", conjunctions: [] }), { status: 500, headers });
   }
+}
+
+// Security headers for the website's pages (same as _headers, set here too so they always apply)
+var PAGE_HEADERS = {
+  "X-Frame-Options": "SAMEORIGIN",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=(self)",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",
+  "Content-Security-Policy": "object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'",
+  "Content-Security-Policy-Report-Only": "default-src 'self'; script-src 'self' https://cesium.com 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cesium.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://cesium.com https://*.cesium.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'"
+};
+function withPageHeaders(res) {
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(PAGE_HEADERS)) headers.set(k, v);
+  headers.delete("X-XSS-Protection");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
 // router.js
 var ROUTES = {
-  "/api/tle": tle_exports,
   "/api/satellites": satellites_exports,
-  "/api/ingest": ingest_exports,
-  "/api/contact": contact_exports,
-  // "/api/send-alert" removed: it let anyone send email through your Resend account. Alerts now go out from screen.py.
+  // Removed for security: /api/contact (could send email to any address), /api/send-alert (same),
+  // /api/ingest (now runs in GitHub Actions) and /api/tle (old fallback; CelesTrak blocks Cloudflare).
   "/api/stripe-checkout": stripe_checkout_exports,
   "/api/stripe-webhook": stripe_webhook_exports,
   "/api/billing-portal": billing_portal_exports,
@@ -816,7 +466,7 @@ var router_default = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "");
-    if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
+    if (!path.startsWith("/api/")) return withPageHeaders(await env.ASSETS.fetch(request));
     const mod = ROUTES[path];
     const context = { request, env, params: {}, waitUntil: ctx.waitUntil.bind(ctx), data: {} };
     const handler = mod && (mod[METHOD_KEY[request.method]] || mod.onRequest);
